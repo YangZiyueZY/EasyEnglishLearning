@@ -1,0 +1,41 @@
+{
+  "name": "easily-english-learning",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "packageManager": "pnpm@12.21.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n API,WEB -c cyan,magenta \"pnpm --filter @easily/api dev\" \"pnpm --filter @easily/web dev\"",
+    "dev:api": "pnpm --filter @easily/api dev",
+    "dev:web": "pnpm --filter @easily/web dev",
+    "build": "pnpm --filter @easily/web build",
+    "start": "pnpm --filter @easily/api start",
+    "db:init": "pnpm --filter @easily/api db:init",
+    "db:seed": "pnpm --filter @easily/api db:seed",
+    "db:reset": "pnpm --filter @easily/api db:reset",
+    "import:wordbooks": "pnpm --filter @easily/api import:wordbooks",
+    "test": "pnpm -r --if-present test",
+    "test:domain": "pnpm --filter @easily/shared test",
+    "test:api": "pnpm --filter @easily/api test",
+    "typecheck": "pnpm -r --if-present typecheck",
+    "e2e": "playwright test",
+    "start:lan": "HOST=0.0.0.0 pnpm --filter @easily/api start"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.49.0",
+    "concurrently": "^9.1.2",
+    "typescript": "^5.7.2"
+  },
+  "license": "AGPL-3.0-only",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/YangZiyueZY/EasyEnglishLearning.git"
+  },
+  "homepage": "https://github.com/YangZiyueZY/EasyEnglishLearning#readme",
+  "bugs": {
+    "url": "https://github.com/YangZiyueZY/EasyEnglishLearning/issues"
+  }
+}

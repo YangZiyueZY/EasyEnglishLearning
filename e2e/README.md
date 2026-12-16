@@ -1,0 +1,22 @@
+# E2E 测试
+
+使用 Playwright + 系统 Chromium，对真实运行中的 API + 已构建前端做冒烟。
+
+前置条件：
+
+1. 已安装依赖并导入词库：`pnpm install`、`pnpm db:seed`
+2. 已构建前端：`pnpm build`
+3. API 正在运行且托管前端：`pnpm start`（默认 http://127.0.0.1:3101）；或者设置 `E2E_BASE_URL` 指向自己的环境
+4. Chromium 位于 `/usr/bin/chromium`，或通过 `CHROMIUM_PATH` 指定
+
+运行：
+
+```bash
+pnpm e2e
+```
+
+- `learning.spec.ts`：真实浏览器走完注册、筛词、识词（真实音频播放）、学习测试报告、开始复习报告。
+- `print.spec.ts`：通过 API 准备 7 个已首测词，验证个人主页统计、打印预览与直接下载 PDF。
+- 每次测试使用新的随机用户名，不清空数据库；测试数据可在重置数据库时删除（`pnpm db:reset` 后重新 `pnpm db:seed`）。
+- 未自动化的边界（跨日、120 抽样、45 上限、抗遗忘逾期累加/去重）由 `apps/api/tests` 与 `packages/shared/tests` 覆盖；抗遗忘/日历页面的真实数据由手动验收并记录在 长期记忆/开发进度.md。
+- 测试依赖“可播放的真实音频”才能进入识词测试；如果服务器没有可用音频且浏览器无 TTS，识词门控会失败，这是产品预期（未听到读音不能进入测试）。

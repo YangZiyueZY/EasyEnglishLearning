@@ -1,0 +1,103 @@
+import type {
+  AnswerResponse, AntiToday, Bank, Bootstrap, CalendarData, CreateSessionResponse, DailyReportResponse,
+  DictionaryResult, HeardResponse, HomeData, PrintData, ScreenResponse, SessionKind, SessionSnapshot,
+  Settings, SourceChoice, Accent, UndoResponse,
+} from './types';
+
+export class ApiError extends Error {
+  status: number;
+  code: string;
+  details?: unknown;
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+const MUTATING = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+
+async function parseError(res: Response): Promise<ApiError> {
+  let body: any = null;
+  try { body = await res.json(); } catch { /* non-json */ }
+  const err = body?.error;
+  if (err && typeof err.code === 'string') {
+    return new ApiError(res.status, err.code, err.message || '请求失败', err.details);
+  }
+  return new ApiError(res.status, 'HTTP_ERROR', res.status === 0 ? '网络连接失败' : '请求失败，请稍后重试');
+}
+
+async function request<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+  const method = (options.method || 'GET').toUpperCase();
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  if (MUTATING.has(method)) headers['X-Requested-With'] = 'easily-english';
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      credentials: 'include',
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      signal: options.signal,
+    });
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') throw e;
+    throw new ApiError(0, 'NETWORK_ERROR', '网络连接失败，请检查后端服务是否已启动');
+  }
+  if (res.status === 204) return undefined as T;
+  if (!res.ok) throw await parseError(res);
+  return (await res.json()) as T;
+}
+
+export const api = {
+  me: () => request<Bootstrap>('/api/auth/me'),
+  login: (username: string, password: string) => request<Bootstrap>('/api/auth/login', { method: 'POST', body: { username, password } }),
+  register: (username: string, password: string, inviteCode?: string) =>
+    request<Bootstrap>('/api/auth/register', { method: 'POST', body: { username, password, inviteCode: inviteCode || undefined } }),
+  logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
+  updateSettings: (patch: Partial<Settings>) => request<{ settings: Settings }>('/api/settings', { method: 'PATCH', body: patch }),
+  getHome: (bankId: number) => request<HomeData>(`/api/banks/${bankId}/home`),
+  getAntiToday: (bankId: number) => request<AntiToday>(`/api/anti/today?bankId=${bankId}`),
+  getCalendar: (bankId: number, from: string, to: string) =>
+    request<CalendarData>(`/api/anti/calendar?bankId=${bankId}&from=${from}&to=${to}`),
+  createSession: (kind: SessionKind, bankId: number) =>
+    request<CreateSessionResponse>('/api/sessions', { method: 'POST', body: { kind, bankId } }),
+  getSession: (id: number) => request<SessionSnapshot>(`/api/sessions/${id}`),
+  screen: (id: number, wordId: number, decision: 'known' | 'unknown') =>
+    request<ScreenResponse>(`/api/sessions/${id}/screen`, { method: 'POST', body: { wordId, decision } }),
+  undo: (id: number) => request<UndoResponse>(`/api/sessions/${id}/screen/undo`, { method: 'POST', body: {} }),
+  startRecognize: (id: number) => request<SessionSnapshot>(`/api/sessions/${id}/start-recognize`, { method: 'POST', body: {} }),
+  heard: (id: number, wordId: number) =>
+    request<HeardResponse>(`/api/sessions/${id}/heard`, { method: 'POST', body: { wordId } }),
+  startTest: (id: number) => request<SessionSnapshot>(`/api/sessions/${id}/start-test`, { method: 'POST', body: {} }),
+  answer: (id: number, wordId: number, result: 'known' | 'forgot') =>
+    request<AnswerResponse>(`/api/sessions/${id}/answer`, { method: 'POST', body: { wordId, result } }),
+  complete: (id: number) => request<DailyReportResponse>(`/api/sessions/${id}/complete`, { method: 'POST', body: {} }),
+  lookup: (word: string, source?: SourceChoice, accent?: Accent) => {
+    const q = new URLSearchParams({ word });
+    if (source) q.set('source', source);
+    if (accent) q.set('accent', accent);
+    return request<DictionaryResult>(`/api/dictionary/lookup?${q.toString()}`);
+  },
+  getDailyWords: (bankId: number, date: string) => request<PrintData>(`/api/print/daily?bankId=${bankId}&date=${date}`),
+  audioUrl: (word: string, source: SourceChoice, accent: Accent) => {
+    const q = new URLSearchParams({ word, source, accent });
+    return `/api/dictionary/audio?${q.toString()}`;
+  },
+  async downloadPdf(bankId: number, date: string, ipa: boolean): Promise<Blob> {
+    const q = new URLSearchParams({ bankId: String(bankId), date, ipa: ipa ? '1' : '0' });
+    let res: Response;
+    try {
+      res = await fetch(`/api/print/pdf?${q.toString()}`, { headers: { 'X-Requested-With': 'easily-english' }, credentials: 'include' });
+    } catch {
+      throw new ApiError(0, 'NETWORK_ERROR', '网络连接失败，无法导出 PDF');
+    }
+    if (!res.ok) throw await parseError(res);
+    return await res.blob();
+  },
+};
+
+export type { Bank };

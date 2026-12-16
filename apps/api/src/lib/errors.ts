@@ -1,0 +1,59 @@
+export interface ErrorPayload {
+  error: { code: string; message: string; details?: unknown };
+}
+
+export class AppError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly details?: unknown;
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message);
+    this.name = 'AppError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export const ERROR_MESSAGES: Record<string, string> = {
+  UNAUTHENTICATED: '请先登录',
+  FORBIDDEN: '无权执行该操作',
+  CSRF_HEADER_MISSING: '缺少必要的请求头',
+  REGISTRATION_CLOSED: '注册已关闭',
+  INVITE_CODE_INVALID: '邀请码无效',
+  INVALID_CREDENTIALS: '用户名或密码错误',
+  VALIDATION_ERROR: '请求参数不合法',
+  NOT_FOUND: '资源不存在',
+  NO_UNSEEN_WORDS: '当前词库没有未学习的单词',
+  LEARN_FLOW_INCOMPLETE: '请先完成当前学习流程',
+  EMPTY_REVIEW_POOL: '暂无可复习的单词',
+  NO_DUE_WORDS: '当前没有到期的抗遗忘单词',
+  SESSION_EXPIRED: '该会话已过期，请重新开始',
+  INVALID_PHASE: '当前阶段不允许该操作',
+  ALREADY_DECIDED: '该单词已判定',
+  NOTHING_TO_UNDO: '没有可撤销的判定',
+  NOTHING_TO_LEARN: '没有需要识记的单词',
+  NOT_ALL_ANSWERED: '还有单词未作答',
+  NOT_ALL_HEARD: '还有单词未听音',
+  SCREENING_FULL: '已选满 45 个不认识的单词',
+  WORD_NOT_IN_SESSION: '单词不在当前会话中',
+  WORD_NOT_FOUND: '未找到该单词',
+  AUDIO_UNAVAILABLE: '暂无可用发音',
+  NO_WORDS_TO_PRINT: '当天没有可打印的单词',
+  PDF_UNAVAILABLE: 'PDF 服务暂不可用',
+  INTERNAL_ERROR: '服务器内部错误',
+};
+
+export function appError(status: number, code: string, message?: string, details?: unknown): AppError {
+  return new AppError(status, code, message ?? ERROR_MESSAGES[code] ?? '请求失败', details);
+}
+
+export function errorBody(code: string, message: string, details?: unknown): ErrorPayload {
+  const error: { code: string; message: string; details?: unknown } = { code, message };
+  if (details !== undefined) error.details = details;
+  return { error };
+}
+
+export function errorBodyFromAppError(err: AppError): ErrorPayload {
+  return errorBody(err.code, err.message, err.details);
+}

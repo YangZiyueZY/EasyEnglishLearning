@@ -1,0 +1,17 @@
+node_modules/
+dist/
+coverage/
+.env
+.env.local
+data/*.db
+data/*.db-*
+data/cache/
+data/print-preview/
+playwright-report/
+test-results/
+.DS_Store
+*.log
+*.tsbuildinfo
+
+# Third-party wordbook zips are not redistributed in this repository
+data/source-books/*.zip

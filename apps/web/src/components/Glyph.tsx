@@ -1,0 +1,37 @@
+import type { CSSProperties } from 'react';
+
+export type GlyphName =
+  | 'check' | 'x' | 'play' | 'volume' | 'book' | 'settings' | 'sun' | 'moon'
+  | 'arrow-left' | 'arrow-right' | 'chevron-left' | 'chevron-right' | 'shuffle'
+  | 'calendar' | 'download' | 'printer' | 'user' | 'close' | 'refresh' | 'clock';
+
+const paths: Record<GlyphName, React.ReactNode> = {
+  check: <path d="M4 12.5l5 5L20 6.5" />,
+  x: <path d="M5 5l14 14M19 5L5 19" />,
+  play: <path d="M8 5v14l11-7z" />,
+  volume: <><path d="M4 9v6h4l5 4V5L8 9H4z" /><path d="M16 8.5a5 5 0 010 7M18.7 6a8.5 8.5 0 010 12" /></>,
+  book: <><path d="M12 6.5C9.5 5 6.5 4.5 4 5.5v13c2.5-1 5.5-.5 8 1 2.5-1.5 5.5-2 8-1v-13c-2.5-1-5.5-.5-8 1z" /><path d="M12 6.5v13M7 9.5c1.2-.3 2.3-.2 3.4.3M7 13c1.2-.3 2.3-.2 3.4.3M13.6 9.8c1.1-.5 2.2-.6 3.4-.3M13.6 13.3c1.1-.5 2.2-.6 3.4-.3" /></>,
+  settings: <><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" /><circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="18" r="2" /></>,
+  sun: <><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M19.1 4.9l-1.4 1.4M6.3 17.7l-1.4 1.4" /></>,
+  moon: <path d="M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z" />,
+  'arrow-left': <path d="M19 12H5M11 6l-6 6 6 6" />,
+  'arrow-right': <path d="M5 12h14M13 6l6 6-6 6" />,
+  'chevron-left': <path d="M15 5l-7 7 7 7" />,
+  'chevron-right': <path d="M9 5l7 7-7 7" />,
+  shuffle: <><path d="M3 7h3c5 0 7 10 12 10h3M18 5l3 2-3 2M3 17h3c1.8 0 3.2-1.3 4.5-3M21 15l-3 2 3 2M14.5 10c1.1-1.7 2.4-3 4.5-3h2" /></>,
+  calendar: <><rect x="3" y="5" width="18" height="16" /><path d="M3 10h18M8 3v4M16 3v4" /></>,
+  download: <path d="M12 3v12M7 11l5 5 5-5M4 20h16" />,
+  printer: <><path d="M7 8V3h10v5M7 17H4V9h16v8h-3M7 14h10v7H7z" /></>,
+  user: <><circle cx="12" cy="8" r="4" /><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6" /></>,
+  close: <path d="M5 5l14 14M19 5L5 19" />,
+  refresh: <><path d="M20 11a8 8 0 10-2.3 6.7M20 4v7h-7" /></>,
+  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6l4 2" /></>,
+};
+
+export function Glyph({ name, size = 20, className, style }: { name: GlyphName; size?: number; className?: string; style?: CSSProperties }) {
+  return (
+    <svg className={className} style={style} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="square" strokeLinejoin="miter" aria-hidden="true" focusable="false">
+      {paths[name]}
+    </svg>
+  );
+}

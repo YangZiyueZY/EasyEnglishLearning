@@ -1,0 +1,29 @@
+[
+  {
+    "slug": "gaokao-image",
+    "title": "高考必备词汇（图片记忆）",
+    "sourceBookId": "GaoZhongluan_2",
+    "file": "1521164673602_GaoZhongluan_2.zip",
+    "wordCount": 3668,
+    "sortOrder": 1,
+    "description": "高考必备词汇（图片记忆），来自有道背单词词书数据。"
+  },
+  {
+    "slug": "highschool-ordered",
+    "title": "高中英语词汇（正序版）",
+    "sourceBookId": "GaoZhong_2",
+    "file": "1521164675301_GaoZhong_2.zip",
+    "wordCount": 3668,
+    "sortOrder": 2,
+    "description": "高中英语词汇（正序版），来自有道背单词词书数据。"
+  },
+  {
+    "slug": "xdf-highschool",
+    "title": "新东方高中词汇",
+    "sourceBookId": "GaoZhong_3",
+    "file": "1521164679263_GaoZhong_3.zip",
+    "wordCount": 2340,
+    "sortOrder": 3,
+    "description": "新东方高中词汇，来自有道背单词词书数据。"
+  }
+]

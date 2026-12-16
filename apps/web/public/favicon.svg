@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 68 68" role="img" aria-label="易学英语">
+  <rect x="16" y="8" width="44" height="48" fill="#161616"/>
+  <path d="M8 16h44v38L40 60H8z" fill="#FFFA00" stroke="#161616" stroke-width="2.5" stroke-linejoin="miter"/>
+  <path d="M20 25h24v7H28v5h14v7H28v5h17v7H20z" fill="#161616"/>
+</svg>

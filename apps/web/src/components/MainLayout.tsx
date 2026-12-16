@@ -1,0 +1,92 @@
+import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
+import { useToast } from './Toast';
+import { Glyph } from './Glyph';
+import type { ChangeEvent } from 'react';
+
+const NAV = [
+  { to: '/learn', eyebrow: 'LEARN', label: '学习', glyph: 'book' as const },
+  { to: '/anti', eyebrow: 'ANTI-FORGET', label: '抗遗忘', glyph: 'clock' as const },
+  { to: '/profile', eyebrow: 'PROFILE', label: '个人主页', glyph: 'user' as const },
+];
+
+export function MainLayout() {
+  const { settings, banks, updateSettings } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const currentBankId = settings?.currentBankId ?? banks[0]?.id ?? null;
+
+  async function changeBank(e: ChangeEvent<HTMLSelectElement>) {
+    const next = Number(e.target.value);
+    if (!next || next === currentBankId) return;
+    try { await updateSettings({ currentBankId: next }); }
+    catch (err) { toast(err instanceof Error ? err.message : '切换词库失败', 'warn'); }
+  }
+
+  async function toggleTheme() {
+    try { await updateSettings({ theme: settings?.theme === 'dark' ? 'light' : 'dark' }); }
+    catch (err) { toast(err instanceof Error ? err.message : '切换主题失败', 'warn'); }
+  }
+
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="topbar__inner">
+          <button type="button" className="brand" onClick={() => navigate('/learn')} aria-label="返回学习首页">
+            <img className="brand__icon" src="/icon.svg" alt="" width={38} height={38} />
+            <span className="brand__text">
+              <span className="brand__en">EASILY ENGLISH</span>
+              <span className="brand__zh">易学英语</span>
+            </span>
+          </button>
+
+          <nav className="topnav" aria-label="主导航">
+            {NAV.map((item) => (
+              <NavLink key={item.to} to={item.to} className={({ isActive }) => `topnav__item ${isActive ? 'is-active' : ''}`}>
+                <span className="topnav__en">{item.eyebrow}</span>
+                <span className="topnav__zh">{item.label}</span>
+              </NavLink>
+            ))}
+          </nav>
+
+          <div className="topbar__tools">
+            {banks.length > 0 && (
+              <label className="bank-switch">
+                <span className="eyebrow bank-switch__label">// 词库</span>
+                <select value={currentBankId ?? ''} onChange={(e) => void changeBank(e)} aria-label="切换词库" className="select bank-switch__select">
+                  {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.title}</option>)}
+                </select>
+              </label>
+            )}
+            <NavLink to="/settings" className={({ isActive }) => `icon-btn topbar__icon ${isActive ? 'is-active' : ''}`} aria-label="设置" title="设置">
+              <Glyph name="settings" size={19} />
+            </NavLink>
+            <button type="button" className="icon-btn topbar__icon" onClick={() => void toggleTheme()} aria-label={settings?.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title="切换主题">
+              <Glyph name={settings?.theme === 'dark' ? 'sun' : 'moon'} size={19} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {banks.length === 0 && (
+        <div className="setup-banner" role="status">
+          还没有可用词库。请在后端运行 <code>pnpm db:seed</code> 导入词书后刷新页面。
+        </div>
+      )}
+
+      <main className="app-main">
+        <Outlet />
+      </main>
+
+      <nav className="mobile-tabs" aria-label="移动端主导航">
+        {NAV.map((item) => (
+          <NavLink key={item.to} to={item.to} className={({ isActive }) => `mobile-tabs__item ${isActive ? 'is-active' : ''}`}>
+            <Glyph name={item.glyph} size={18} />
+            <span className="mobile-tabs__en">{item.eyebrow}</span>
+            <span className="mobile-tabs__zh">{item.label}</span>
+          </NavLink>
+        ))}
+      </nav>
+    </div>
+  );
+}

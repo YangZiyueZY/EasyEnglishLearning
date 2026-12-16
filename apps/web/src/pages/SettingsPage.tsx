@@ -1,0 +1,107 @@
+import { useNavigate } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
+import { useToast } from '../components/Toast';
+import { Glyph } from '../components/Glyph';
+import type { Accent, Settings, SourceChoice, Theme } from '../api/types';
+
+const SOURCES: Array<{ value: SourceChoice; label: string; note: string }> = [
+  { value: 'auto', label: '自动（推荐）', note: '所选源失败时自动尝试其它站点，最后回退本地词库' },
+  { value: 'iciba', label: '爱词霸', note: '从爱词霸词条页解析内容与音频' },
+  { value: 'baidu', label: '百度', note: '百度翻译与百度发音' },
+  { value: 'youdao', label: '有道', note: '有道词典与有道发音' },
+];
+
+export function SettingsPage() {
+  const { user, settings, updateSettings, logout } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  if (!user || !settings) return null;
+
+  async function save(patch: Partial<Settings>, okMessage = '设置已保存') {
+    try { await updateSettings(patch); toast(okMessage, 'ok'); }
+    catch (e) { toast(e instanceof Error ? e.message : '保存设置失败', 'warn'); }
+  }
+
+  async function handleLogout() {
+    try { await logout(); navigate('/login', { replace: true }); }
+    catch (e) { toast(e instanceof Error ? e.message : '退出失败', 'warn'); }
+  }
+
+  return (
+    <div className="page page--settings">
+      <header className="page-heading">
+        <div>
+          <div className="eyebrow">// SETTINGS</div>
+          <h1 className="page-heading__title">设置</h1>
+          <p className="page-heading__desc">发音、释义、口音与账号。修改后立即生效，并随账号同步。</p>
+        </div>
+      </header>
+
+      <div className="settings-grid">
+        <section className="panel settings-panel" aria-labelledby="set-sources">
+          <header className="panel__head">
+            <div><div className="eyebrow">// DATA SOURCES</div><h2 id="set-sources" className="panel__title">发音与释义数据源</h2></div>
+          </header>
+          <div className="form">
+            <label className="field">
+              <span className="field__label">发音数据源 <em>PRONUNCIATION</em></span>
+              <select className="select" value={settings.audioSource} onChange={(e) => void save({ audioSource: e.target.value as SourceChoice })}>
+                {SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
+              <span className="field__hint">{SOURCES.find((s) => s.value === settings.audioSource)?.note}</span>
+            </label>
+            <label className="field">
+              <span className="field__label">释义数据源 <em>DEFINITION</em></span>
+              <select className="select" value={settings.explainSource} onChange={(e) => void save({ explainSource: e.target.value as SourceChoice })}>
+                {SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
+              </select>
+              <span className="field__hint">{SOURCES.find((s) => s.value === settings.explainSource)?.note}</span>
+            </label>
+            <label className="field">
+              <span className="field__label">发音口音 <em>ACCENT</em></span>
+              <select className="select" value={settings.accent} onChange={(e) => void save({ accent: e.target.value as Accent })}>
+                <option value="us">美音 / US</option>
+                <option value="uk">英音 / UK</option>
+              </select>
+              <span className="field__hint">部分站点不支持所选口音时，会使用它可用的口音或回退。</span>
+            </label>
+          </div>
+          <div className="callout callout--info">
+            <div className="eyebrow">// ABOUT THE SOURCES</div>
+            <p>发音与释义来自你指定的三个站点：爱词霸、百度、有道。抓取在后端完成并缓存；站点不可用时自动回退到其它站点，最终使用本地词库释义和浏览器 TTS。AI 释义本期不接入。</p>
+          </div>
+        </section>
+
+        <section className="panel settings-panel" aria-labelledby="set-appearance">
+          <header className="panel__head">
+            <div><div className="eyebrow">// APPEARANCE</div><h2 id="set-appearance" className="panel__title">外观</h2></div>
+          </header>
+          <div className="form">
+            <label className="field">
+              <span className="field__label">主题 <em>THEME</em></span>
+              <select className="select" value={settings.theme} onChange={(e) => void save({ theme: e.target.value as Theme })}>
+                <option value="light">浅色 · 纸面</option>
+                <option value="dark">深色 · 夜读</option>
+              </select>
+              <span className="field__hint">深色是同样完整的主题，不是简单反色；黄色只用于主要操作与当前位置。</span>
+            </label>
+          </div>
+        </section>
+
+        <section className="panel settings-panel" aria-labelledby="set-account">
+          <header className="panel__head">
+            <div><div className="eyebrow">// ACCOUNT</div><h2 id="set-account" className="panel__title">账号</h2></div>
+          </header>
+          <dl className="kv">
+            <div><dt>用户名</dt><dd>{user.username}</dd></div>
+            <div><dt>时区</dt><dd>{user.timezone}</dd></div>
+            <div><dt>同步</dt><dd>已登录 · 多端共享学习记录</dd></div>
+          </dl>
+          <div className="settings-panel__actions">
+            <button type="button" className="btn btn--secondary" onClick={() => void handleLogout()}><Glyph name="arrow-right" size={16} /> 退出登录</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}

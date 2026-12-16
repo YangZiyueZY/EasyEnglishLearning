@@ -1,0 +1,234 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useAuth } from '../auth/AuthContext';
+import { api, ApiError } from '../api/client';
+import type { PrintData, PrintWord } from '../api/types';
+import { useToast } from '../components/Toast';
+import { Glyph } from '../components/Glyph';
+
+function chunk<T>(arr: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
+  return out;
+}
+
+const SHEET_WIDTH = 793.7;   // 210mm @ 96dpi
+const SHEET_HEIGHT = 1122.52; // 297mm @ 96dpi
+
+function PrintSheet({ bankTitle, date, includeIpa, groups, page, pageCount }: {
+  bankTitle: string; date: string; includeIpa: boolean; groups: PrintWord[][]; page: number; pageCount: number;
+}) {
+  return (
+    <article className="print-sheet" aria-label={'打印预览：第 ' + (page + 1) + ' 页'}>
+      <header className="print-sheet__head">
+        <div>
+          <div className="print-sheet__eyebrow">EASILY ENGLISH / WORD LIST</div>
+          <h2>{bankTitle}</h2>
+        </div>
+        <div className="print-sheet__meta">
+          <span>{date}</span>
+          <span>{includeIpa ? '含音标' : '不含音标'}</span>
+          <span>第 {page + 1} / {pageCount} 页</span>
+        </div>
+      </header>
+      <div className="print-groups">
+        {groups.map((group, gi) => {
+          const groupNo = page * 5 + gi + 1;
+          return (
+            <section key={gi} className="print-group">
+              <header className="print-group__head">
+                <span>GROUP {String(groupNo).padStart(2, '0')}</span>
+                <span>{String(group.length).padStart(2, '0')} WORDS</span>
+              </header>
+              {Array.from({ length: 5 }, (_, ri) => {
+                const w = group[ri];
+                const ipa = w ? (w.phoneticUs || w.phoneticUk) : null;
+                return (
+                  <div key={ri} className={'print-row' + (w ? '' : ' print-row--blank')}>
+                    <div className="print-row__en">
+                      {w ? (
+                        <>
+                          <span className="print-headword">{w.headword}</span>
+                          {includeIpa && ipa && <span className="print-ipa">/{ipa}/</span>}
+                        </>
+                      ) : <span>&nbsp;</span>}
+                    </div>
+                    <div className="print-row__zh">{w ? ((w.pos ? w.pos + '. ' : '') + w.meaningZh) : ''}</div>
+                  </div>
+                );
+              })}
+            </section>
+          );
+        })}
+      </div>
+      <footer className="print-sheet__foot">
+        <span>EASILY ENGLISH · 易学英语</span>
+        <span>{page + 1} / {pageCount}</span>
+      </footer>
+    </article>
+  );
+}
+
+export function PrintPage() {
+  const { settings, banks } = useAuth();
+  const toast = useToast();
+  const navigate = useNavigate();
+  const [params, setParams] = useSearchParams();
+  const bankId = settings?.currentBankId ?? banks[0]?.id ?? null;
+  const [today, setToday] = useState<string | null>(null);
+  const [bankTitle, setBankTitle] = useState('');
+  const [date, setDate] = useState(params.get('date') ?? '');
+  const [includeIpa, setIncludeIpa] = useState(params.get('ipa') !== '0');
+  const [data, setData] = useState<PrintData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const previewRef = useRef<HTMLDivElement>(null);
+  const [previewScale, setPreviewScale] = useState(1);
+
+  useEffect(() => {
+    if (bankId === null) return;
+    let cancelled = false;
+    api.getHome(bankId).then((h) => {
+      if (cancelled) return;
+      setToday(h.today);
+      setBankTitle(h.bank.title);
+      setDate((prev) => prev || h.today);
+    }).catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : '加载词库信息失败'); });
+    return () => { cancelled = true; };
+  }, [bankId]);
+
+  useEffect(() => {
+    if (bankId === null || !date) return;
+    let cancelled = false;
+    setLoading(true); setError(null);
+    api.getDailyWords(bankId, date)
+      .then((res) => { if (!cancelled) { setData(res); setBankTitle(res.bank.title); } })
+      .catch((e) => { if (!cancelled) { setError(e instanceof Error ? e.message : '加载当天单词失败'); setData(null); } })
+      .finally(() => { if (!cancelled) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [bankId, date]);
+
+  useEffect(() => {
+    const next = new URLSearchParams();
+    if (date) next.set('date', date);
+    next.set('ipa', includeIpa ? '1' : '0');
+    setParams(next, { replace: true });
+  }, [date, includeIpa, setParams]);
+
+  const words = data?.words ?? [];
+  const groups = useMemo(() => chunk(words, 5), [words]);
+  const pages = useMemo(() => chunk(groups, 5), [groups]);
+
+  useEffect(() => {
+    const el = previewRef.current;
+    if (!el) return;
+    const measure = () => {
+      const available = el.clientWidth;
+      if (available > 0) setPreviewScale(Math.min(1, Math.max(0.3, available / SHEET_WIDTH)));
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [words.length, pages.length]);
+
+  async function exportPdf() {
+    if (!bankId || !date || words.length === 0 || exporting) return;
+    setExporting(true);
+    try {
+      const blob = await api.downloadPdf(bankId, date, includeIpa);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'words-' + date + '.pdf';
+      document.body.appendChild(a); a.click(); a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+      toast('PDF 已生成并开始下载', 'ok');
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'PDF_UNAVAILABLE') {
+        toast('PDF 渲染服务暂不可用，已切换到浏览器打印，可在打印对话框里选择“另存为 PDF”', 'info');
+        window.setTimeout(() => window.print(), 300);
+      } else {
+        toast(e instanceof Error ? e.message : '导出 PDF 失败', 'warn');
+      }
+    } finally { setExporting(false); }
+  }
+
+  if (bankId === null) return <div className="page"><div className="panel empty-panel"><h2>还没有可用词库</h2></div></div>;
+
+  return (
+    <div className="page page--print">
+      <header className="page-heading no-print">
+        <div>
+          <div className="eyebrow">// PRINT & EXPORT</div>
+          <h1 className="page-heading__title">打印单词</h1>
+          <p className="page-heading__desc">按首次听音日归档的正在学习词。A4 纵向，每页 5 组 × 每组 5 词，左英文右中文；可直接下载 PDF，也可用浏览器打印。</p>
+        </div>
+        <button type="button" className="btn btn--ghost" onClick={() => navigate('/profile')}><Glyph name="arrow-left" size={16} /> 返回个人主页</button>
+      </header>
+
+      <section className="panel print-controls no-print" aria-label="打印设置">
+        <div className="print-controls__fields">
+          <label className="field">
+            <span className="field__label">日期 <em>DATE</em></span>
+            <input className="input" type="date" value={date} max={today ?? undefined} onChange={(e) => setDate(e.target.value)} />
+          </label>
+          <label className="checkbox">
+            <input type="checkbox" checked={includeIpa} onChange={(e) => setIncludeIpa(e.target.checked)} />
+            <span>在英文下方显示音标 <em>IPA</em></span>
+          </label>
+        </div>
+        <div className="print-controls__summary">
+          <div><span className="eyebrow">WORDS</span><strong>{loading ? '…' : words.length}</strong></div>
+          <div><span className="eyebrow">PAGES</span><strong>{loading ? '…' : pages.length}</strong></div>
+          <div><span className="eyebrow">BANK</span><strong className="print-controls__bank">{bankTitle}</strong></div>
+        </div>
+        <div className="print-controls__actions">
+          <button type="button" className="btn btn--secondary" onClick={() => window.print()} disabled={loading || words.length === 0}><Glyph name="printer" size={17} /> 浏览器打印</button>
+          <button type="button" className="btn btn--primary btn--lg" onClick={() => void exportPdf()} disabled={loading || words.length === 0 || exporting}>
+            {exporting ? '正在生成…' : '导出 PDF'} <Glyph name="download" size={18} />
+          </button>
+        </div>
+      </section>
+
+      {error && <div className="callout callout--warn no-print" role="alert"><strong>加载失败：</strong>{error}</div>}
+
+      {loading && !data ? (
+        <div className="page-loading no-print" role="status"><span className="skeleton-line" /><span className="skeleton-line skeleton-line--short" /><p>正在准备打印预览…</p></div>
+      ) : words.length === 0 ? (
+        <div className="panel empty-panel no-print">
+          <div className="eyebrow">// NOTHING TO PRINT</div>
+          <h2>{date || '这一天'} 没有学习记录</h2>
+          <p>请选择另一个日期；首次听音并进入“正在学习”的单词会按日期出现在这里。</p>
+        </div>
+      ) : (
+        <div className="print-preview" ref={previewRef}>
+          <div className="print-preview__hint no-print"><Glyph name="printer" size={15} /> 下面就是 A4 打印版式预览：{pages.length} 页，共 {words.length} 个单词。</div>
+          {pages.map((pageGroups, p) => (
+            <div
+              key={p}
+              className="print-sheet-frame"
+              style={{ width: Math.round(SHEET_WIDTH * previewScale), height: Math.round(SHEET_HEIGHT * previewScale) }}
+            >
+              <div className="print-sheet-scale" style={{ transform: 'scale(' + previewScale + ')', width: SHEET_WIDTH, height: SHEET_HEIGHT }}>
+                <PrintSheet
+                  bankTitle={bankTitle}
+                  date={date}
+                  includeIpa={includeIpa}
+                  groups={pageGroups}
+                  page={p}
+                  pageCount={pages.length}
+                />
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
