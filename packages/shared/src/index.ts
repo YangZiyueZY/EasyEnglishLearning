@@ -8,3 +8,5 @@ export type {
   SelectedReviewWord,
   SelectReviewWordsInput,
 } from './domain/sampling.ts';
+export { MAX_HEADWORD_LENGTH, isValidHeadword, normalizeHeadword, parseWordInputText } from './domain/wordInput.ts';
+export type { ParsedWordInput } from './domain/wordInput.ts';

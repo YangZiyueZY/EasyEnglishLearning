@@ -15,6 +15,8 @@ import { registerSessionRoutes } from './routes/sessions.ts';
 import { registerDictionaryRoutes } from './routes/dictionary.ts';
 import { registerPrintRoutes } from './routes/print.ts';
 import { registerHealthRoutes } from './routes/health.ts';
+import { registerWordbookRoutes } from './routes/wordbooks.ts';
+import { registerCustomBankRoutes } from './routes/customBanks.ts';
 
 export interface BuildAppOptions {
   db?: DB;
@@ -59,6 +61,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   registerSessionRoutes(app, ctx);
   registerDictionaryRoutes(app, ctx);
   registerPrintRoutes(app, ctx);
+  registerWordbookRoutes(app, ctx);
+  registerCustomBankRoutes(app, ctx);
 
   app.setNotFoundHandler((request, reply) => {
     const pathOnly = (request.url.split('?')[0] ?? '');

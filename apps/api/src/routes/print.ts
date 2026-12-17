@@ -4,7 +4,7 @@ import { appError } from '../lib/errors.ts';
 import { isValidDateString } from '../lib/dates.ts';
 import { parsePositiveInt } from '../lib/validate.ts';
 import { requireUser } from '../auth/guard.ts';
-import { getBank } from '../services/users.ts';
+import { bankWordCount, getAccessibleBank, mapBank } from '../services/bankAccess.ts';
 import { getDailyWords } from '../services/print.ts';
 import { renderDailyPdf } from '../pdf/render.ts';
 
@@ -28,8 +28,7 @@ export function registerPrintRoutes(app: FastifyInstance, ctx: AppContext): void
   app.get('/api/print/daily', async (req) => {
     const user = requireUser(req, ctx);
     const { bankId, date } = parsePrintQuery(req);
-    const bank = getBank(ctx.db, bankId);
-    if (!bank) throw appError(404, 'NOT_FOUND', '词库不存在');
+    const bank = mapBank(getAccessibleBank(ctx.db, user.id, bankId), bankWordCount(ctx.db, bankId));
     const words = getDailyWords(ctx.db, user.id, bankId, date);
     return { bank, date, count: words.length, words };
   });
@@ -37,8 +36,7 @@ export function registerPrintRoutes(app: FastifyInstance, ctx: AppContext): void
   app.get('/api/print/pdf', async (req, reply) => {
     const user = requireUser(req, ctx);
     const { bankId, date, includeIpa } = parsePrintQuery(req);
-    const bank = getBank(ctx.db, bankId);
-    if (!bank) throw appError(404, 'NOT_FOUND', '词库不存在');
+    const bank = mapBank(getAccessibleBank(ctx.db, user.id, bankId), bankWordCount(ctx.db, bankId));
     const words = getDailyWords(ctx.db, user.id, bankId, date);
     if (words.length === 0) throw appError(409, 'NO_WORDS_TO_PRINT');
     let pdf: Buffer;

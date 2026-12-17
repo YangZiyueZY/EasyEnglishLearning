@@ -14,11 +14,11 @@
 
 环境要求：Node ≥ 22、pnpm 12、Linux/macOS；PDF 直出需要 Chromium（默认 `/usr/bin/chromium`，可用 `CHROMIUM_PATH` 覆盖）。
 
-本仓库**不包含**第三方词库 zip。克隆后请先按 [data/source-books/README.md](data/source-books/README.md) 把三本词书 zip 放入 data/source-books/（或使用你本地已有的数据），再导入：
+本仓库 `main` 分支已随附三本词库 zip（来源与授权说明见 [data/source-books/README.md](data/source-books/README.md)）；克隆后可直接导入：
 
 ```bash
 pnpm install
-pnpm db:seed       # 建表 + 导入三本词库（幂等，约 10 秒；缺少 zip 时按提示自备）
+pnpm db:seed       # 建表 + 导入三本词库（幂等，约 10 秒）
 pnpm dev           # API: 3101 + Web: 5173（Vite 代理 /api）
 ```
 
@@ -103,7 +103,7 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 
 来源：<https://github.com/kajweb/dict>（用户指定）。两本 3668 词的书各有 3 个重复词（may / march / miss 的不同大小写形式），按 normalized 去重后实际入库 3665。仓库未附 LICENSE，README 说明数据抓自有道背单词。
 
-> **本仓库不包含**三本词库 zip；使用者需从来源仓库自备并自行确认使用/再分发权利。详见 [data/source-books/README.md](data/source-books/README.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+> 三本词库 zip 已随本仓库 `main` 分发（维护者已确认有权公开分发）；词库数据不纳入 AGPL，权利归原方。详见 [data/source-books/README.md](data/source-books/README.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 数据源
 
@@ -143,5 +143,5 @@ e2e            Playwright 端到端测试
 Copyright (c) 2026 YangZiyueZY and contributors.
 
 - 本项目代码与原创文档采用 **AGPL-3.0-only**（GNU Affero General Public License v3.0）；全文见 [LICENSE](LICENSE)。通过修改版本提供网络服务时，按 AGPL 要求需向用户提供对应源代码。
-- 第三方内容（未随仓库分发的词库、词典/发音站点数据、测试 fixture、字体、设计规则参考与依赖）不适用本项目许可，权利归各自权利人；详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 第三方内容（随仓库分发的词库数据、词典/发音站点数据、测试 fixture、字体、设计规则参考与依赖）不适用本项目许可，权利归各自权利人；详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 - 本项目与有道、百度、爱词霸、kajweb 等第三方无关联、未获其背书；对外部署前请自行确认数据源使用条款。

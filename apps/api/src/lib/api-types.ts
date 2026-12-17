@@ -188,3 +188,40 @@ export interface CreateSessionResponse {
 export interface DailyReportResponse {
   report: SessionReport;
 }
+
+export interface ManifestInfo {
+  source: 'remote' | 'cache' | 'local' | 'none';
+  fetchedAt: string | null;
+  stale: boolean;
+  error: string | null;
+}
+
+export interface CatalogBook {
+  slug: string;
+  title: string;
+  description: string;
+  sourceBookId: string | null;
+  sortOrder: number;
+  version: string;
+  zipUrl: string;
+  sha256: string;
+  fileSize: number;
+  wordCount: number;
+  status: 'idle' | 'downloading' | 'ready' | 'failed';
+  bankId: number | null;
+  downloadedAt: string | null;
+  lastError: string | null;
+  updateAvailable: boolean;
+  bankWordCount: number | null;
+}
+
+export interface WordbooksResponse {
+  manifest: ManifestInfo;
+  catalog: CatalogBook[];
+  customBanks: BankApi[];
+}
+
+export interface SelectWordbookResponse {
+  bank: BankApi;
+  catalog: CatalogBook;
+}

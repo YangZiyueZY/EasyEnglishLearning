@@ -1,0 +1,242 @@
+/* ============================================================
+   词库中心 / 自建词库（wordbooks.css）
+   在 app.css + refine.css 之后加载；所有类名以 wb- 前缀为主。
+   ============================================================ */
+
+/* ---------- 导航：4 列移动端标签栏 + 小屏顶栏收敛 ---------- */
+@media (max-width: 900px) {
+  .mobile-tabs,
+  .mobile-tabs--4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .mobile-tabs__item { min-width: 0; padding: 0 2px; }
+  .mobile-tabs__en { max-width: 100%; font-size: 8px; letter-spacing: 0.06em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mobile-tabs__zh { max-width: 100%; font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 390px) {
+  .bank-switch__select { max-width: 124px; }
+  .topbar__icon { width: 34px; height: 34px; }
+  .topbar__inner { gap: 4px; }
+}
+
+/* ---------- 通用 ---------- */
+.wb-section { margin-bottom: 26px; }
+.wb-section__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px 18px; flex-wrap: wrap; margin-bottom: 12px; }
+.wb-section__head > .btn { flex: 0 0 auto; }
+.wb-section__title { font-family: var(--font-ui); font-size: clamp(22px, 2.4vw, 28px); font-weight: 800; line-height: 1.2; letter-spacing: -0.02em; margin-top: 2px; }
+.wb-section__desc { color: var(--ink-2); font-size: 12.5px; line-height: 1.65; margin-top: 5px; max-width: 72ch; }
+.wb-panel { margin-bottom: 14px; }
+.wb-panel .panel__head { margin-bottom: 12px; }
+.wb-panel-desc { color: var(--ink-2); font-size: 12.5px; line-height: 1.65; margin-bottom: 10px; max-width: 74ch; }
+.wb-words__head .btn { flex: 0 0 auto; white-space: nowrap; }
+.wb-back { display: inline-flex; align-items: center; gap: 5px; width: fit-content; margin-bottom: 10px; padding: 2px 4px 2px 0; color: var(--ink-2); font-family: var(--font-ui); font-size: 12.5px; font-weight: 700; line-height: 1.4; }
+.wb-back:hover { color: var(--ink); }
+.wb-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 20px 18px; border: 1px dashed var(--rule); background: var(--panel); color: var(--ink); }
+.wb-empty > svg { color: var(--ink-2); }
+.wb-empty strong { font-family: var(--font-ui); font-size: 16px; font-weight: 800; line-height: 1.3; }
+.wb-empty p { color: var(--ink-2); font-size: 12.5px; line-height: 1.65; margin-bottom: 4px; max-width: 62ch; overflow-wrap: anywhere; }
+.wb-inline-error { margin-bottom: 12px; }
+.wb-text-danger { color: var(--danger); }
+
+/* 状态标签（官方词库下载状态） */
+.wb-status { display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; padding: 1px 7px; border: 1px solid transparent; font-family: var(--font-ui); font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; line-height: 1.55; white-space: nowrap; }
+.wb-status--idle { background: var(--chip); border-color: var(--rule); color: var(--ink-2); }
+.wb-status--downloading { background: var(--signal); border-color: var(--ink); color: var(--on-signal); }
+.wb-status--downloading::before { content: ''; width: 6px; height: 6px; background: var(--on-signal); animation: wb-blink 700ms steps(2, end) infinite; }
+.wb-status--ready { background: var(--ink); border-color: var(--ink); color: var(--panel); }
+.wb-status--failed { background: transparent; border: 1px dashed var(--ink); color: var(--ink); }
+.wb-spinner { display: inline-block; width: 8px; height: 8px; flex: 0 0 auto; background: currentColor; animation: wb-blink 700ms steps(2, end) infinite; }
+@keyframes wb-blink { 0%, 100% { opacity: 1; } 50% { opacity: 0.2; } }
+
+/* ---------- 词库中心：manifest ---------- */
+.wb-manifest { display: flex; flex-direction: column; gap: 9px; padding: 11px 14px; margin-bottom: 12px; }
+.wb-manifest__facts { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 20px; font-family: var(--font-ui); font-size: 12px; }
+.wb-manifest__facts em { font-style: normal; margin-right: 4px; color: var(--ink-2); font-size: 9.5px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; }
+.wb-manifest__facts strong { font-weight: 700; font-variant-numeric: tabular-nums; }
+.wb-manifest .form__error { margin: 0; font-size: 12px; }
+.wb-manifest .callout { padding: 9px 11px; font-size: 12px; }
+.wb-manifest .callout p { margin-top: 2px; }
+
+/* ---------- 词库中心：官方词库卡片 ---------- */
+.wb-books, .wb-customs { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; }
+.wb-book, .wb-custom { position: relative; display: flex; flex-direction: column; gap: 8px; padding: 16px 18px 15px; background: var(--panel); border: 1px solid var(--rule); min-width: 0; }
+.wb-book.is-current, .wb-custom.is-current { border-color: var(--ink); padding-top: 19px; }
+.wb-book.is-current::before, .wb-custom.is-current::before { content: ''; position: absolute; top: 0; left: 0; right: 0; height: 4px; background: var(--signal); }
+.wb-book__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; }
+.wb-book__title { font-family: var(--font-ui); font-size: 20px; font-weight: 800; line-height: 1.25; letter-spacing: -0.015em; overflow-wrap: anywhere; min-width: 0; }
+.wb-book__badges { display: flex; flex-wrap: wrap; gap: 6px; }
+.wb-book__desc { color: var(--ink-2); font-size: 12.5px; line-height: 1.65; flex: 1 1 auto; overflow-wrap: anywhere; }
+.wb-book__meta { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding-top: 9px; border-top: 1px solid var(--rule); }
+.wb-book__meta > div { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.wb-book__meta dt { font-family: var(--font-ui); font-size: 9px; font-weight: 600; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-2); line-height: 1.4; }
+.wb-book__meta dd { margin: 0; font-family: var(--font-ui); font-size: 13px; font-weight: 700; line-height: 1.35; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wb-book__error { margin: 0; font-size: 12px; padding: 8px 10px; }
+.wb-book__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-top: auto; padding-top: 4px; }
+.wb-book__actions .btn { min-width: 124px; }
+.wb-book__actions .field__hint { flex: 1 1 100%; font-size: 11px; }
+
+/* ---------- 词库中心：自建词库卡片 ---------- */
+.wb-custom__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6px 10px; flex-wrap: wrap; }
+.wb-custom__title { font-family: var(--font-ui); font-size: 19px; font-weight: 800; line-height: 1.25; letter-spacing: -0.015em; overflow-wrap: anywhere; min-width: 0; }
+.wb-custom__desc { color: var(--ink-2); font-size: 12.5px; line-height: 1.6; overflow-wrap: anywhere; }
+.wb-custom__meta { display: flex; flex-wrap: wrap; gap: 4px 16px; font-family: var(--font-ui); font-size: 11.5px; color: var(--ink-2); margin-top: auto; }
+.wb-custom__meta em { font-style: normal; font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; margin-right: 3px; }
+.wb-custom__meta strong { color: var(--ink); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wb-custom__actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 9px; border-top: 1px solid var(--rule); }
+.wb-custom__actions .btn { flex: 1 1 auto; }
+
+/* ---------- AI 识图卡片 ---------- */
+.wb-ai { margin-top: 4px; }
+.wb-ai .panel__head { align-items: center; }
+.wb-ai__kv { max-width: 520px; margin-bottom: 10px; }
+.wb-ai__empty { color: var(--ink-2); font-size: 13px; line-height: 1.7; margin-bottom: 10px; max-width: 70ch; overflow-wrap: anywhere; }
+
+/* ---------- 自建词库详情 ---------- */
+.wb-detail__heading { min-width: 0; }
+.wb-detail__heading .page-heading__title, .wb-detail__heading .page-heading__desc { overflow-wrap: anywhere; }
+.wb-detail__badges { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.wb-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); margin-bottom: 16px; }
+.wb-stats > div { display: flex; flex-direction: column; gap: 1px; padding: 11px 14px; border-left: 1px solid var(--rule); min-width: 0; }
+.wb-stats > div:first-child { border-left: 0; padding-left: 0; }
+.wb-stats .eyebrow { font-size: 8.5px; letter-spacing: 0.1em; }
+.wb-stats strong { font-family: var(--font-ui); font-size: clamp(26px, 3vw, 36px); font-weight: 800; line-height: 1; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.wb-stats > div > span:last-child { font-family: var(--font-ui); font-size: 11px; color: var(--ink-2); line-height: 1.4; }
+.wb-enrich-note { display: flex; align-items: flex-start; gap: 6px; color: var(--ink-2); font-size: 12px; line-height: 1.6; margin-bottom: 10px; }
+.wb-enrich-note svg { flex: 0 0 auto; margin-top: 2px; color: var(--ink); }
+
+/* ---------- 添加单词 ---------- */
+.wb-add__body { display: flex; flex-direction: column; gap: 10px; max-width: 880px; }
+.wb-textarea { display: block; width: 100%; min-height: 128px; padding: 10px 12px; resize: vertical; font-family: var(--font-ui); font-size: 13.5px; line-height: 1.6; }
+.wb-textarea--short { min-height: 78px; }
+.wb-preview { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--rule); background: var(--paper); min-width: 0; }
+.wb-preview__stats { display: flex; flex-wrap: wrap; gap: 4px 16px; font-family: var(--font-ui); font-size: 12px; color: var(--ink-2); }
+.wb-preview__stats strong { margin-left: 2px; color: var(--ink); font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.wb-preview .form__error { margin: 0; }
+.wb-chips { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px 6px; max-height: 112px; overflow-y: auto; }
+.wb-chip { display: inline-flex; align-items: center; padding: 1px 7px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); font-family: var(--font-ui); font-size: 11.5px; font-weight: 600; line-height: 1.55; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.wb-chip--invalid { border-style: dashed; color: var(--ink-2); text-decoration: line-through; }
+.wb-chip--more { border-style: dashed; color: var(--ink-2); font-weight: 500; }
+.wb-chip--done { background: var(--chip); border-color: transparent; color: var(--ink-2); }
+.wb-chip--pending { background: var(--signal); border-color: var(--ink); color: var(--on-signal); }
+.wb-chip--failed { background: transparent; border: 1px dashed var(--ink); color: var(--ink); }
+.wb-add__actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.wb-add__actions .btn--primary { min-width: 150px; }
+.wb-result { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--ink); border-left: 6px solid var(--signal); background: var(--panel); }
+.wb-result .eyebrow { font-size: 9px; }
+.wb-result__stats { display: flex; flex-wrap: wrap; gap: 4px 16px; font-family: var(--font-ui); font-size: 12px; color: var(--ink-2); }
+.wb-result__stats strong { margin-left: 2px; color: var(--ink); font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.wb-invalid { display: flex; flex-direction: column; gap: 4px; }
+.wb-invalid ul { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 0; }
+.wb-invalid li { display: inline-flex; align-items: baseline; gap: 4px; font-size: 11.5px; color: var(--ink-2); min-width: 0; }
+.wb-invalid code { font-size: 11px; overflow-wrap: anywhere; }
+
+/* ---------- 导入 / 导出 ---------- */
+.wb-two { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr); gap: 14px; align-items: start; margin-bottom: 14px; }
+.wb-two .wb-panel { margin-bottom: 0; }
+.wb-import { display: flex; flex-direction: column; gap: 10px; }
+.wb-import .segmented button { min-height: 38px; font-size: 12px; }
+.wb-file { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.wb-file .field__hint { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.wb-file__btn { cursor: pointer; }
+.wb-file__btn:focus-within { outline: 2px solid var(--ink); outline-offset: -4px; }
+.wb-limits { list-style: none; display: flex; flex-direction: column; gap: 4px; margin: 2px 0 0; padding-top: 8px; border-top: 1px solid var(--rule); color: var(--ink-2); font-size: 11.5px; line-height: 1.6; }
+.wb-limits li { position: relative; padding-left: 10px; overflow-wrap: anywhere; }
+.wb-limits li::before { content: ''; position: absolute; left: 0; top: 0.65em; width: 4px; height: 4px; background: var(--ink-2); }
+.wb-limits strong { color: var(--ink); }
+.wb-limits code { font-size: 10.5px; }
+.wb-export__kv { margin-bottom: 14px; }
+.wb-export__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.wb-export__actions .btn { flex: 1 1 140px; }
+
+/* ---------- 词表工具栏 / 批量操作 ---------- */
+.wb-listbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin-bottom: 8px; }
+.wb-search { position: relative; display: block; flex: 1 1 220px; min-width: 0; }
+.wb-search > svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--ink-2); pointer-events: none; }
+.wb-search .input { min-height: 40px; padding-left: 34px; font-family: var(--font-ui); font-size: 13px; }
+.wb-limit { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.wb-limit .eyebrow { font-size: 9px; white-space: nowrap; }
+.wb-limit .select { width: auto; min-height: 40px; padding: 4px 8px; font-size: 12.5px; }
+.wb-refresh { width: 40px; height: 40px; flex: 0 0 auto; border: 1px solid var(--rule); background: var(--panel); }
+.wb-search-note { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin-bottom: 8px; color: var(--ink-2); font-family: var(--font-ui); font-size: 12px; }
+.wb-batchbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; min-height: 44px; padding: 5px 10px; margin-bottom: 8px; background: var(--chip); border: 1px solid var(--rule); }
+.wb-checkall { min-height: 32px; gap: 7px; font-size: 12px; }
+.wb-checkall input { width: 16px; height: 16px; }
+.wb-batchbar__count { font-family: var(--font-ui); font-size: 12px; color: var(--ink-2); }
+.wb-batchbar__count strong { color: var(--ink); font-size: 15px; font-weight: 800; font-variant-numeric: tabular-nums; }
+.wb-batchbar__hint { color: var(--ink-2); font-size: 11.5px; }
+.wb-batchbar .btn--sm { min-height: 32px; padding: 0 10px; font-size: 12px; }
+.wb-listbar__loading { margin-left: auto; color: var(--ink-2); font-family: var(--font-ui); font-size: 11px; animation: wb-blink 900ms steps(2, end) infinite; }
+
+/* ---------- 词表 ---------- */
+.wb-words { list-style: none; margin: 0; padding: 0; border: 1px solid var(--rule); background: var(--panel); }
+.wb-word { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 6px 12px; align-items: start; padding: 10px 8px 10px 12px; border-bottom: 1px solid var(--rule); transition: background-color 120ms var(--mech); }
+.wb-word:last-child { border-bottom: 0; }
+.wb-word:hover { background: var(--paper); }
+.wb-word.is-selected { background: var(--today-bg); }
+.wb-word__check { display: flex; align-items: center; justify-content: center; min-height: 30px; cursor: pointer; }
+.wb-word__check input { width: 17px; height: 17px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.wb-word__main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wb-word__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 9px; min-width: 0; }
+.wb-word__hw { font-family: var(--font-ui); font-size: 18px; font-weight: 700; line-height: 1.3; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.wb-word__phon { font-family: var(--font-ipa); font-size: 12px; color: var(--ink-2); overflow-wrap: anywhere; }
+.wb-word__pos { font-family: var(--font-ui); font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ink-2); }
+.wb-word__head .wb-chip { align-self: center; padding: 0 5px; font-size: 10px; }
+.wb-word__zh { color: var(--ink); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.wb-word__zh.is-empty { color: var(--ink-2); }
+.wb-word__actions { display: flex; align-items: center; gap: 0; margin: -2px -2px -2px 0; }
+.wb-word__actions .icon-btn { width: 36px; height: 36px; }
+.wb-icon-danger:hover { color: var(--danger); background: var(--chip); }
+.wb-pager { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-top: 10px; }
+.wb-pager__info { font-family: var(--font-ui); font-size: 12px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.wb-pager__actions { display: flex; gap: 6px; margin-left: auto; }
+.wb-pager__actions .btn--sm { min-height: 36px; }
+
+/* ---------- 表单 / 删除语义 ---------- */
+.wb-form-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.btn.wb-danger { color: var(--danger); }
+.btn.wb-danger:hover:not(:disabled) { background: var(--chip); color: var(--danger); }
+.btn.wb-btn-danger { background: var(--danger); border-color: var(--danger); color: #fff; }
+.btn.wb-btn-danger:hover:not(:disabled) { background: var(--danger); border-color: var(--danger); color: #fff; opacity: 0.88; }
+:root[data-theme='dark'] .btn.wb-btn-danger { color: #161616; }
+:root[data-theme='dark'] .btn.wb-btn-danger:hover:not(:disabled) { color: #161616; }
+
+/* ---------- 响应式 ---------- */
+@media (max-width: 900px) {
+  .wb-two { grid-template-columns: 1fr; }
+  .wb-books, .wb-customs { grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); }
+}
+@media (max-width: 760px) {
+  .wb-section { margin-bottom: 22px; }
+  .wb-section__head { align-items: flex-start; }
+  .wb-books, .wb-customs { grid-template-columns: 1fr; }
+  .wb-book, .wb-custom { padding: 14px 14px 13px; }
+  .wb-book.is-current, .wb-custom.is-current { padding-top: 17px; }
+  .wb-ai .panel__head { align-items: flex-start; }
+  .wb-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wb-stats > div { border-left: 0; padding: 10px 12px 10px 0; border-top: 1px solid var(--rule); }
+  .wb-stats > div:nth-child(-n+2) { border-top: 0; }
+  .wb-stats > div:nth-child(even) { border-left: 1px solid var(--rule); padding-left: 12px; }
+  .wb-stats > div:nth-child(odd) { padding-left: 0; }
+  .wb-word { grid-template-columns: 24px minmax(0, 1fr); padding: 10px 10px 10px 10px; }
+  .wb-word__actions { grid-column: 2; justify-self: start; margin: 0 0 0 -6px; }
+  .wb-form-grid { grid-template-columns: 1fr; }
+  .wb-search { flex-basis: 100%; }
+  .wb-batchbar .btn--sm { flex: 1 1 auto; }
+}
+@media (max-width: 520px) {
+  .wb-add__actions .btn, .wb-export__actions .btn { flex: 1 1 auto; }
+  .wb-book__actions .btn { width: 100%; }
+  .wb-book__meta { gap: 6px 14px; }
+  .wb-file { align-items: flex-start; flex-direction: column; }
+  .wb-pager { align-items: flex-start; }
+  .wb-pager__actions { width: 100%; }
+  .wb-pager__actions .btn { flex: 1 1 0; }
+  .wb-ai .panel__head { flex-direction: column; align-items: flex-start; }
+  .wb-panel .panel__head { gap: 8px 10px; }
+  .wb-words__head { flex-wrap: wrap; }
+  .wb-batchbar { gap: 4px 8px; }
+  .wb-word__hw { font-size: 17px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wb-spinner, .wb-listbar__loading, .wb-status--downloading::before { animation: none !important; }
+  .wb-word { transition: none !important; }
+}

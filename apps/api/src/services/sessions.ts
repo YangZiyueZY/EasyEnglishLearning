@@ -7,6 +7,7 @@ import type {
   SessionReport, SessionSnapshot, SessionWordApi, SessionWordStats, UndoResponse,
 } from '../lib/api-types.ts';
 import { todayFor } from '../lib/time.ts';
+import { getAccessibleBank } from './bankAccess.ts';
 import {
   expireStaleAntiSessions, getActiveAntiSessionToday, getAntiDayRows, getDueWordCounts, getDueWordIds, summarizeAntiDay,
 } from './anti.ts';
@@ -50,6 +51,9 @@ export function getSessionById(db: DB, sessionId: number): StudySessionRow | und
 function getOwnedSession(db: DB, sessionId: number, user: UserRow): StudySessionRow {
   const session = getSessionById(db, sessionId);
   if (!session || session.user_id !== user.id) throw appError(404, 'NOT_FOUND', '会话不存在');
+  // Sessions are user-owned; the bank must also be accessible to that user
+  // (official banks are shared, custom banks are private to their owner).
+  getAccessibleBank(db, user.id, session.bank_id);
   return session;
 }
 
@@ -213,6 +217,7 @@ export function buildSnapshot(db: DB, session: StudySessionRow): SessionSnapshot
 }
 
 export function createSession(db: DB, user: UserRow, bankId: number, kind: SessionKind, now: Date): CreateSessionResponse {
+  getAccessibleBank(db, user.id, bankId);
   const today = todayFor(user.timezone, now);
   const nowIso = now.toISOString();
   const tx = db.transaction((): CreateSessionResponse => {

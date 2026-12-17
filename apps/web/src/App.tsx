@@ -10,6 +10,9 @@ import { AntiSessionPage } from './pages/AntiSessionPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { PrintPage } from './pages/PrintPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { WordbooksPage } from './pages/WordbooksPage';
+import { CustomWordbankPage } from './pages/CustomWordbankPage';
+import { AiSettingsPage } from './pages/AiSettingsPage';
 
 function NotFound() {
   return (
@@ -33,6 +36,9 @@ export function App() {
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/print" element={<PrintPage />} />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/wordbooks" element={<WordbooksPage />} />
+          <Route path="/wordbooks/ai" element={<AiSettingsPage />} />
+          <Route path="/wordbooks/:bankId" element={<CustomWordbankPage />} />
         </Route>
         <Route path="/learn/session/:sessionId" element={<LearnSessionPage />} />
         <Route path="/review/session/:sessionId" element={<ReviewSessionPage />} />

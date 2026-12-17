@@ -236,6 +236,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@easily/shared':
+        specifier: workspace:*
+        version: link:../../packages/shared
       '@fontsource-variable/saira':
         specifier: ^5.1.0
         version: 5.3.1

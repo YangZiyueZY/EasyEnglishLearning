@@ -4,7 +4,7 @@ import type { AppContext } from '../lib/context.ts';
 import { appError } from '../lib/errors.ts';
 import { parsePositiveInt, parseWith } from '../lib/validate.ts';
 import { requireUser } from '../auth/guard.ts';
-import { getBank } from '../services/users.ts';
+import { getAccessibleBank } from '../services/bankAccess.ts';
 import {
   answerWord, completeSession, createSession, markHeard, readSession, screenWord, startRecognize, startTest, undoLastScreenStep,
 } from '../services/sessions.ts';
@@ -40,7 +40,7 @@ export function registerSessionRoutes(app: FastifyInstance, ctx: AppContext): vo
   app.post('/api/sessions', async (req) => {
     const user = requireUser(req, ctx);
     const body = parseWith(createSessionSchema, req.body);
-    if (!getBank(ctx.db, body.bankId)) throw appError(404, 'NOT_FOUND', '词库不存在');
+    getAccessibleBank(ctx.db, user.id, body.bankId);
     return createSession(ctx.db, user, body.bankId, body.kind, ctx.now());
   });
 

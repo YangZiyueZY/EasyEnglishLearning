@@ -12,7 +12,7 @@ export function registerBankRoutes(app: FastifyInstance, ctx: AppContext): void 
     try {
       bankId = parsePositiveInt((req.params as { bankId?: unknown }).bankId, 'bankId');
     } catch {
-      throw appError(404, 'NOT_FOUND', '词库不存在');
+      throw appError(404, 'BANK_NOT_FOUND');
     }
     return getHomeData(ctx.db, user, bankId, ctx.now());
   });

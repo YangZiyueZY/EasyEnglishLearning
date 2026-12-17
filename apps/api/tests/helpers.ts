@@ -127,14 +127,17 @@ export interface SeedBankSpec {
   title?: string;
   description?: string;
   sortOrder?: number;
+  kind?: 'official' | 'custom';
+  ownerUserId?: number | null;
+  version?: string | null;
   words: SeedWord[];
 }
 
 export function seedBank(h: Harness, spec: SeedBankSpec): { bankId: number; wordIds: number[] } {
   const createdAt = '2026-01-01T00:00:00.000Z';
   const info = h.db.prepare(
-    'INSERT INTO banks (slug, title, description, sort_order, created_at) VALUES (?, ?, ?, ?, ?)',
-  ).run(spec.slug, spec.title ?? spec.slug, spec.description ?? '', spec.sortOrder ?? 0, createdAt);
+    'INSERT INTO banks (slug, title, description, sort_order, kind, owner_user_id, version, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  ).run(spec.slug, spec.title ?? spec.slug, spec.description ?? '', spec.sortOrder ?? 0, spec.kind ?? 'official', spec.ownerUserId ?? null, spec.version ?? null, createdAt);
   const bankId = Number(info.lastInsertRowid);
   const insert = h.db.prepare(
     `INSERT INTO words (bank_id, rank, headword, normalized, phonetic_us, phonetic_uk, meaning_zh, pos, definitions_json, examples_json, created_at)

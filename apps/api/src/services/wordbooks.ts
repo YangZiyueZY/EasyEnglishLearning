@@ -1,0 +1,751 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import type { DB } from '../db/client.ts';
+import { config, ensureDir, resolveFromRoot } from '../config.ts';
+import { AppError, appError } from '../lib/errors.ts';
+import type { BankRow, UserRow } from '../lib/rows.ts';
+import type { BankApi, CatalogBook, ManifestInfo, SelectWordbookResponse, WordbooksResponse } from '../lib/api-types.ts';
+import { bankWordCount, getAccessibleBank, mapBank } from './bankAccess.ts';
+import { ensureSettings } from './users.ts';
+import {
+  parseManifest,
+  readManifest,
+  readWordbookZip,
+  type ManifestBook,
+  type MappedWord,
+  type WordbookManifestV2,
+} from '../importer/wordbooks.ts';
+
+const META_MANIFEST_BODY = 'wordbook.manifest.body';
+const META_MANIFEST_ETAG = 'wordbook.manifest.etag';
+const META_MANIFEST_FETCHED_AT = 'wordbook.manifest.fetchedAt';
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MAX_ZIP_BYTES = 256 * 1024 * 1024;
+const STALE_DOWNLOAD_MESSAGE = '下载中断，请重试';
+
+type ManifestSource = 'remote' | 'cache' | 'local';
+type CatalogStatus = 'idle' | 'downloading' | 'ready' | 'failed';
+
+interface ManifestCache {
+  body: string;
+  etag: string | null;
+  fetchedAt: string;
+}
+
+interface ResolvedManifest {
+  manifest: WordbookManifestV2;
+  info: ManifestInfo;
+  manifestUrl: string;
+  source: ManifestSource;
+}
+
+interface CatalogRow {
+  slug: string;
+  title: string;
+  description: string;
+  source_book_id: string | null;
+  sort_order: number;
+  version: string;
+  zip_url: string;
+  sha256: string;
+  file_size: number;
+  word_count: number;
+  status: CatalogStatus;
+  bank_id: number | null;
+  last_error: string | null;
+  downloaded_at: string | null;
+  manifest_fetched_at: string | null;
+  updated_at: string;
+}
+
+interface DownloadResult {
+  bankId: number;
+}
+
+type InFlightMap = Map<string, Promise<DownloadResult>>;
+const inFlightByDb = new WeakMap<DB, InFlightMap>();
+
+function getInFlight(db: DB): InFlightMap {
+  let map = inFlightByDb.get(db);
+  if (!map) {
+    map = new Map<string, Promise<DownloadResult>>();
+    inFlightByDb.set(db, map);
+  }
+  return map;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) {
+    if (error.name === 'AbortError' || /aborted/i.test(error.message)) return '请求超时';
+    return error.message;
+  }
+  return String(error);
+}
+
+function truncate(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+function downloadTimeoutMs(): number {
+  const value = Number(config.wordbookDownloadTimeoutMs);
+  return Number.isFinite(value) && value > 0 ? value : 30_000;
+}
+
+// ---------------------------------------------------------------------------
+// app_meta helpers (manifest cache)
+// ---------------------------------------------------------------------------
+
+function getMeta(db: DB, key: string): string | null {
+  const row = db.prepare('SELECT value FROM app_meta WHERE key = ?').get(key) as { value: string } | undefined;
+  return row ? row.value : null;
+}
+
+function setMeta(db: DB, key: string, value: string | null): void {
+  if (value === null) {
+    db.prepare('DELETE FROM app_meta WHERE key = ?').run(key);
+    return;
+  }
+  db.prepare('INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, value);
+}
+
+function readManifestCache(db: DB): ManifestCache | null {
+  const body = getMeta(db, META_MANIFEST_BODY);
+  const fetchedAt = getMeta(db, META_MANIFEST_FETCHED_AT);
+  if (!body || !fetchedAt) return null;
+  return { body, etag: getMeta(db, META_MANIFEST_ETAG), fetchedAt };
+}
+
+function writeManifestCache(db: DB, body: string, etag: string | null, fetchedAt: string): void {
+  setMeta(db, META_MANIFEST_BODY, body);
+  setMeta(db, META_MANIFEST_ETAG, etag);
+  setMeta(db, META_MANIFEST_FETCHED_AT, fetchedAt);
+}
+
+async function fetchRemoteManifest(
+  url: string,
+  etag: string | null,
+  timeoutMs: number,
+): Promise<{ status: 200 | 304; body?: string; etag: string | null }> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const headers: Record<string, string> = { accept: 'application/json' };
+    if (etag) headers['if-none-match'] = etag;
+    const response = await fetch(url, { headers, signal: controller.signal, redirect: 'follow' });
+    const responseEtag = response.headers.get('etag');
+    if (response.status === 304) {
+      return { status: 304, etag: responseEtag ?? etag };
+    }
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const body = await response.text();
+    if (body.length > MAX_MANIFEST_BYTES) throw new Error('manifest 过大');
+    return { status: 200, body, etag: responseEtag };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Catalog reconciliation / sync
+// ---------------------------------------------------------------------------
+
+function reconcileLocalOfficialBanks(db: DB, nowIso: string): void {
+  let localManifest: WordbookManifestV2 | null = null;
+  try {
+    localManifest = readManifest();
+  } catch {
+    localManifest = null;
+  }
+  const localBySlug = new Map<string, ManifestBook>();
+  if (localManifest) {
+    for (const book of localManifest.books) localBySlug.set(book.slug, book);
+  }
+  const banks = db.prepare("SELECT * FROM banks WHERE kind = 'official'").all() as BankRow[];
+  const selectCatalog = db.prepare('SELECT * FROM wordbook_catalog WHERE slug = ?');
+  for (const bank of banks) {
+    const book = localBySlug.get(bank.slug);
+    const catalog = selectCatalog.get(bank.slug) as CatalogRow | undefined;
+    if (catalog) {
+      if (catalog.bank_id === null) {
+        const promote = catalog.status === 'idle' || catalog.status === 'failed';
+        db.prepare(
+          `UPDATE wordbook_catalog
+           SET bank_id = ?, status = ?, downloaded_at = COALESCE(downloaded_at, ?),
+               last_error = CASE WHEN ? = 1 THEN NULL ELSE last_error END, updated_at = ?
+           WHERE slug = ?`,
+        ).run(bank.id, promote ? 'ready' : catalog.status, nowIso, promote ? 1 : 0, nowIso, bank.slug);
+      }
+      if ((bank.version === null || bank.version === undefined) && book) {
+        db.prepare('UPDATE banks SET version = ? WHERE id = ?').run(book.version, bank.id);
+      }
+    } else {
+      const actual = bankWordCount(db, bank.id);
+      const version = book?.version ?? bank.version ?? 'local';
+      db.prepare(
+        `INSERT INTO wordbook_catalog (
+           slug, title, description, source_book_id, sort_order, version, zip_url, sha256,
+           file_size, word_count, status, bank_id, last_error, downloaded_at, manifest_fetched_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, NULL, ?, ?, ?)`,
+      ).run(
+        bank.slug, bank.title, bank.description, bank.source_book_id ?? null, bank.sort_order, version,
+        book?.zipUrl ?? '', book?.sha256 ?? '', book?.fileSize ?? 0, book?.wordCount ?? actual,
+        bank.id, nowIso, book ? nowIso : null, nowIso,
+      );
+      if ((bank.version === null || bank.version === undefined) && book) {
+        db.prepare('UPDATE banks SET version = ? WHERE id = ?').run(book.version, bank.id);
+      }
+    }
+  }
+}
+
+function syncCatalogFromManifest(db: DB, manifest: WordbookManifestV2, manifestFetchedAt: string, nowIso: string): void {
+  const upsert = db.prepare(
+    `INSERT INTO wordbook_catalog (
+       slug, title, description, source_book_id, sort_order, version, zip_url, sha256,
+       file_size, word_count, status, bank_id, last_error, downloaded_at, manifest_fetched_at, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, NULL, NULL, ?, ?)
+     ON CONFLICT(slug) DO UPDATE SET
+       title = excluded.title, description = excluded.description, source_book_id = excluded.source_book_id,
+       sort_order = excluded.sort_order, version = excluded.version, zip_url = excluded.zip_url,
+       sha256 = excluded.sha256, file_size = excluded.file_size, word_count = excluded.word_count,
+       manifest_fetched_at = excluded.manifest_fetched_at, updated_at = excluded.updated_at`,
+  );
+  const selectBank = db.prepare("SELECT id FROM banks WHERE slug = ? AND kind = 'official'");
+  const link = db.prepare(
+    `UPDATE wordbook_catalog
+     SET bank_id = ?, status = CASE WHEN status IN ('idle', 'failed') THEN 'ready' ELSE status END,
+         downloaded_at = COALESCE(downloaded_at, ?),
+         last_error = CASE WHEN status IN ('idle', 'failed') THEN NULL ELSE last_error END,
+         updated_at = ?
+     WHERE slug = ? AND bank_id IS NULL`,
+  );
+  for (const book of manifest.books) {
+    upsert.run(
+      book.slug, book.title, book.description ?? '', book.sourceBookId ?? null, book.sortOrder ?? 0,
+      book.version, book.zipUrl, book.sha256, book.fileSize, book.wordCount, manifestFetchedAt, nowIso,
+    );
+    const bank = selectBank.get(book.slug) as { id: number } | undefined;
+    if (bank) link.run(bank.id, nowIso, nowIso, book.slug);
+  }
+  // Drop never-downloaded ghost rows that are no longer listed by the active manifest;
+  // rows linked to a downloaded bank are kept so old/offline banks stay usable.
+  const slugs = manifest.books.map((book) => book.slug);
+  if (slugs.length > 0) {
+    const placeholders = slugs.map(() => '?').join(', ');
+    db.prepare(`DELETE FROM wordbook_catalog WHERE bank_id IS NULL AND slug NOT IN (${placeholders})`).run(...slugs);
+  }
+}
+
+function prepareCatalog(db: DB, manifest: WordbookManifestV2, manifestFetchedAt: string, nowIso: string): void {
+  const tx = db.transaction(() => {
+    reconcileLocalOfficialBanks(db, nowIso);
+    syncCatalogFromManifest(db, manifest, manifestFetchedAt, nowIso);
+  });
+  tx.immediate();
+}
+
+// ---------------------------------------------------------------------------
+// Manifest resolution (TTL cache, ETag, fallbacks)
+// ---------------------------------------------------------------------------
+
+export async function resolveManifest(db: DB, now: Date, force: boolean): Promise<ResolvedManifest> {
+  const nowIso = now.toISOString();
+  const manifestUrl = (config.wordbookManifestUrl ?? '').trim();
+  const cache = readManifestCache(db);
+  let cachedManifest: WordbookManifestV2 | null = null;
+  if (cache) {
+    try {
+      cachedManifest = parseManifest(cache.body);
+    } catch {
+      cachedManifest = null;
+    }
+  }
+  const ttl = Number.isFinite(config.wordbookManifestTtlMs) ? Math.max(0, config.wordbookManifestTtlMs) : 0;
+  const age = cache ? now.getTime() - Date.parse(cache.fetchedAt) : Number.NaN;
+  if (!force && cache && cachedManifest && Number.isFinite(age) && age >= 0 && age < ttl) {
+    prepareCatalog(db, cachedManifest, cache.fetchedAt, nowIso);
+    return {
+      manifest: cachedManifest,
+      info: { source: 'cache', fetchedAt: cache.fetchedAt, stale: false, error: null },
+      manifestUrl,
+      source: 'cache',
+    };
+  }
+
+  let remoteError: string | null = null;
+  if (!manifestUrl) {
+    remoteError = '未配置词库清单地址';
+  } else {
+    try {
+      const response = await fetchRemoteManifest(manifestUrl, cache?.etag ?? null, downloadTimeoutMs());
+      if (response.status === 304) {
+        if (!cache || !cachedManifest) throw new Error('远程返回 304 但没有可用缓存');
+        if (response.etag) setMeta(db, META_MANIFEST_ETAG, response.etag);
+        setMeta(db, META_MANIFEST_FETCHED_AT, nowIso);
+        prepareCatalog(db, cachedManifest, nowIso, nowIso);
+        return {
+          manifest: cachedManifest,
+          info: { source: 'cache', fetchedAt: nowIso, stale: false, error: null },
+          manifestUrl,
+          source: 'cache',
+        };
+      }
+      const body = response.body ?? '';
+      const manifest = parseManifest(body);
+      writeManifestCache(db, body, response.etag, nowIso);
+      prepareCatalog(db, manifest, nowIso, nowIso);
+      return {
+        manifest,
+        info: { source: 'remote', fetchedAt: nowIso, stale: false, error: null },
+        manifestUrl,
+        source: 'remote',
+      };
+    } catch (error) {
+      remoteError = errorMessage(error);
+    }
+  }
+
+  // Remote failed: prefer the last known manifest cache (marked stale).
+  if (cache && cachedManifest) {
+    prepareCatalog(db, cachedManifest, cache.fetchedAt, nowIso);
+    return {
+      manifest: cachedManifest,
+      info: { source: 'cache', fetchedAt: cache.fetchedAt, stale: true, error: remoteError },
+      manifestUrl,
+      source: 'cache',
+    };
+  }
+
+  // No usable cache: fall back to the local manifest seed.
+  try {
+    const local = readManifest();
+    prepareCatalog(db, local, nowIso, nowIso);
+    return {
+      manifest: local,
+      info: { source: 'local', fetchedAt: nowIso, stale: true, error: remoteError },
+      manifestUrl,
+      source: 'local',
+    };
+  } catch (localError) {
+    const reason = truncate(
+      [remoteError, `本地清单不可用：${errorMessage(localError)}`].filter((part): part is string => Boolean(part)).join('；'),
+      500,
+    );
+    throw appError(503, 'MANIFEST_UNAVAILABLE', undefined, { reason });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Catalog / response mapping
+// ---------------------------------------------------------------------------
+
+export function listCatalogRows(db: DB): CatalogRow[] {
+  return db.prepare('SELECT * FROM wordbook_catalog ORDER BY sort_order ASC, slug ASC').all() as CatalogRow[];
+}
+
+function getCatalogRow(db: DB, slug: string): CatalogRow | undefined {
+  return db.prepare('SELECT * FROM wordbook_catalog WHERE slug = ?').get(slug) as CatalogRow | undefined;
+}
+
+function mapCatalogBook(db: DB, row: CatalogRow): CatalogBook {
+  let bank: BankRow | undefined;
+  if (row.bank_id !== null && row.bank_id !== undefined) {
+    bank = db.prepare('SELECT * FROM banks WHERE id = ?').get(row.bank_id) as BankRow | undefined;
+  }
+  return {
+    slug: row.slug,
+    title: row.title,
+    description: row.description,
+    sourceBookId: row.source_book_id ?? null,
+    sortOrder: Number(row.sort_order),
+    version: row.version,
+    zipUrl: row.zip_url,
+    sha256: row.sha256,
+    fileSize: Number(row.file_size),
+    wordCount: Number(row.word_count),
+    status: row.status,
+    bankId: bank ? bank.id : null,
+    downloadedAt: row.downloaded_at ?? null,
+    lastError: row.last_error ?? null,
+    updateAvailable: bank ? bank.version !== row.version : false,
+    bankWordCount: bank ? bankWordCount(db, bank.id) : null,
+  };
+}
+
+function listCustomBankApis(db: DB, userId: number): BankApi[] {
+  const rows = db.prepare("SELECT * FROM banks WHERE kind = 'custom' AND owner_user_id = ? ORDER BY id DESC").all(userId) as BankRow[];
+  return rows.map((row) => mapBank(row, bankWordCount(db, row.id)));
+}
+
+/**
+ * Any catalog row left in `downloading` without a live in-process download is
+ * stale (previous crash / restart) and is reset to failed so the user can retry.
+ */
+export function cleanupStaleWordbookDownloads(db: DB, nowIso: string): number {
+  const inFlight = getInFlight(db);
+  const rows = db.prepare("SELECT slug FROM wordbook_catalog WHERE status = 'downloading'").all() as Array<{ slug: string }>;
+  let changed = 0;
+  for (const row of rows) {
+    if (inFlight.has(row.slug)) continue;
+    db.prepare(
+      "UPDATE wordbook_catalog SET status = 'failed', last_error = ?, updated_at = ? WHERE slug = ? AND status = 'downloading'",
+    ).run(STALE_DOWNLOAD_MESSAGE, nowIso, row.slug);
+    changed += 1;
+  }
+  return changed;
+}
+
+export async function listWordbooks(db: DB, user: UserRow, now: Date, force: boolean): Promise<WordbooksResponse> {
+  const resolved = await resolveManifest(db, now, force);
+  const nowIso = now.toISOString();
+  cleanupStaleWordbookDownloads(db, nowIso);
+  const catalog = listCatalogRows(db).map((row) => mapCatalogBook(db, row));
+  return { manifest: resolved.info, catalog, customBanks: listCustomBankApis(db, user.id) };
+}
+
+// ---------------------------------------------------------------------------
+// Download / import
+// ---------------------------------------------------------------------------
+
+function safeSegment(value: string): string {
+  const cleaned = value.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_');
+  return cleaned.length > 0 ? cleaned : '_';
+}
+
+function zipFileName(zipUrl: string): string {
+  try {
+    const withoutQuery = zipUrl.split('?')[0] ?? zipUrl;
+    const pathname = /^https?:\/\//i.test(withoutQuery) ? new URL(withoutQuery).pathname : withoutQuery;
+    const base = path.posix.basename(pathname.replace(/\\/g, '/'));
+    let decoded = base;
+    try {
+      decoded = decodeURIComponent(base);
+    } catch {
+      decoded = base;
+    }
+    const cleaned = decoded.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '_');
+    return cleaned.length > 0 ? cleaned : 'wordbook.zip';
+  } catch {
+    return 'wordbook.zip';
+  }
+}
+
+function joinUrl(base: string, relative: string): string {
+  return `${base.replace(/\/+$/, '')}/${relative.replace(/^\/+/, '')}`;
+}
+
+function localZipCandidates(zipUrl: string): string[] {
+  const clean = zipUrl.split('?')[0] ?? zipUrl;
+  const sourceDir = path.resolve(config.sourceBooksDir);
+  const candidates: string[] = [];
+  const byBasename = path.resolve(sourceDir, path.basename(clean));
+  if (byBasename.startsWith(sourceDir + path.sep)) candidates.push(byBasename);
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(clean)) {
+    try {
+      const byRepo = path.resolve(resolveFromRoot(clean));
+      if (byRepo.startsWith(sourceDir + path.sep) && !candidates.includes(byRepo)) candidates.push(byRepo);
+    } catch {
+      /* ignore */
+    }
+  }
+  return candidates;
+}
+
+interface ZipTarget {
+  kind: 'url' | 'file';
+  value: string;
+}
+
+function resolveZipTarget(zipUrl: string, manifestUrl: string): ZipTarget {
+  if (/^https?:\/\//i.test(zipUrl)) return { kind: 'url', value: zipUrl };
+  const rawBase = (config.wordbookRawBase ?? '').trim();
+  if (rawBase) return { kind: 'url', value: joinUrl(rawBase, zipUrl) };
+  if (/^https?:\/\//i.test(manifestUrl)) {
+    try {
+      return { kind: 'url', value: new URL(zipUrl, manifestUrl).toString() };
+    } catch {
+      /* fall through to local */
+    }
+  }
+  return { kind: 'file', value: localZipCandidates(zipUrl)[0] ?? '' };
+}
+
+async function fetchZipBuffer(url: string, timeoutMs: number): Promise<Buffer> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetch(url, {
+      signal: controller.signal,
+      redirect: 'follow',
+      headers: { accept: 'application/zip, application/octet-stream, */*' },
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const lengthHeader = Number(response.headers.get('content-length'));
+    if (Number.isFinite(lengthHeader) && lengthHeader > MAX_ZIP_BYTES) throw new Error('词库文件过大');
+    const buffer = Buffer.from(await response.arrayBuffer());
+    if (buffer.length > MAX_ZIP_BYTES) throw new Error('词库文件过大');
+    return buffer;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function obtainZipBuffer(book: ManifestBook, resolved: ResolvedManifest): Promise<Buffer> {
+  const target = resolveZipTarget(book.zipUrl, resolved.manifestUrl);
+  let downloadError: string | null = null;
+  if (target.kind === 'url') {
+    try {
+      return await fetchZipBuffer(target.value, downloadTimeoutMs());
+    } catch (error) {
+      downloadError = errorMessage(error);
+    }
+  }
+  // Local seed fallback (also covers offline/development with a cached remote manifest).
+  for (const candidate of localZipCandidates(book.zipUrl)) {
+    try {
+      if (fs.existsSync(candidate)) return fs.readFileSync(candidate);
+    } catch (error) {
+      if (!downloadError) downloadError = errorMessage(error);
+    }
+  }
+  throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', undefined, {
+    reason: truncate(downloadError ?? '未找到可用的词库文件', 300),
+  });
+}
+
+function importBookIntoBank(db: DB, book: ManifestBook, words: MappedWord[], nowIso: string): number {
+  const tx = db.transaction((): number => {
+    const existingBank = db.prepare('SELECT * FROM banks WHERE slug = ?').get(book.slug) as BankRow | undefined;
+    if (existingBank && existingBank.kind !== 'official') {
+      throw appError(502, 'WORD_BOOK_INVALID', '词库标识与现有自建词库冲突');
+    }
+    let bankId: number;
+    if (existingBank) {
+      // Keep the bank id (and therefore all user progress); update metadata/version only.
+      db.prepare(
+        `UPDATE banks SET title = ?, description = ?, source_book_id = ?, sort_order = ?, kind = 'official', owner_user_id = NULL, version = ? WHERE id = ?`,
+      ).run(book.title, book.description ?? '', book.sourceBookId ?? null, book.sortOrder ?? 0, book.version, existingBank.id);
+      bankId = existingBank.id;
+    } else {
+      const info = db.prepare(
+        `INSERT INTO banks (slug, title, description, source_book_id, sort_order, kind, owner_user_id, version, created_at)
+         VALUES (?, ?, ?, ?, ?, 'official', NULL, ?, ?)`,
+      ).run(book.slug, book.title, book.description ?? '', book.sourceBookId ?? null, book.sortOrder ?? 0, book.version, nowIso);
+      bankId = Number(info.lastInsertRowid);
+    }
+
+    const idByNormalized = new Map<string, number>();
+    for (const row of db.prepare('SELECT id, normalized FROM words WHERE bank_id = ?').all(bankId) as Array<{ id: number; normalized: string }>) {
+      idByNormalized.set(row.normalized, row.id);
+    }
+    const insertWord = db.prepare(
+      `INSERT INTO words (
+         bank_id, rank, headword, normalized, phonetic_us, phonetic_uk, meaning_zh, pos,
+         definitions_json, examples_json, synonyms_json, phrases_json, memory_note,
+         audio_us_param, audio_uk_param, enrichment_status, created_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'done', ?)`,
+    );
+    const updateWord = db.prepare(
+      `UPDATE words SET rank = ?, headword = ?, phonetic_us = ?, phonetic_uk = ?, meaning_zh = ?, pos = ?,
+         definitions_json = ?, examples_json = ?, synonyms_json = ?, phrases_json = ?,
+         memory_note = ?, audio_us_param = ?, audio_uk_param = ? WHERE id = ?`,
+    );
+    const seen = new Set<string>();
+    for (const word of words) {
+      if (seen.has(word.normalized)) continue;
+      seen.add(word.normalized);
+      const definitionsJson = JSON.stringify(word.definitions ?? []);
+      const examplesJson = JSON.stringify(word.examples ?? []);
+      const synonymsJson = JSON.stringify(word.synonyms ?? []);
+      const phrasesJson = JSON.stringify(word.phrases ?? []);
+      const existingId = idByNormalized.get(word.normalized);
+      if (existingId !== undefined) {
+        // Upsert by normalized headword: keep word id, progress and enrichment fields.
+        updateWord.run(
+          word.rank, word.headword, word.phoneticUs, word.phoneticUk, word.meaningZh, word.pos,
+          definitionsJson, examplesJson, synonymsJson, phrasesJson, word.memoryNote,
+          word.audioUsParam, word.audioUkParam, existingId,
+        );
+      } else {
+        const info = insertWord.run(
+          bankId, word.rank, word.headword, word.normalized, word.phoneticUs, word.phoneticUk,
+          word.meaningZh, word.pos, definitionsJson, examplesJson, synonymsJson, phrasesJson,
+          word.memoryNote, word.audioUsParam, word.audioUkParam, nowIso,
+        );
+        idByNormalized.set(word.normalized, Number(info.lastInsertRowid));
+      }
+    }
+    // Words that existed before but are absent from the new source are intentionally kept.
+
+    // Catalog metadata is committed together with the words, but `status` stays
+    // 'downloading' until the validated archive has been renamed into the cache.
+    const updated = db.prepare(
+      `UPDATE wordbook_catalog SET title = ?, description = ?, source_book_id = ?, sort_order = ?,
+         version = ?, zip_url = ?, sha256 = ?, file_size = ?, word_count = ?,
+         bank_id = ?, last_error = NULL, manifest_fetched_at = COALESCE(manifest_fetched_at, ?), updated_at = ?
+       WHERE slug = ?`,
+    ).run(
+      book.title, book.description ?? '', book.sourceBookId ?? null, book.sortOrder ?? 0,
+      book.version, book.zipUrl, book.sha256, book.fileSize, book.wordCount, bankId, nowIso, nowIso, book.slug,
+    );
+    if (updated.changes === 0) {
+      db.prepare(
+        `INSERT INTO wordbook_catalog (
+           slug, title, description, source_book_id, sort_order, version, zip_url, sha256,
+           file_size, word_count, status, bank_id, last_error, downloaded_at, manifest_fetched_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'downloading', ?, NULL, NULL, ?, ?)`,
+      ).run(
+        book.slug, book.title, book.description ?? '', book.sourceBookId ?? null, book.sortOrder ?? 0,
+        book.version, book.zipUrl, book.sha256, book.fileSize, book.wordCount, bankId, nowIso, nowIso,
+      );
+    }
+    return bankId;
+  });
+  return tx.immediate();
+}
+
+async function downloadAndImport(
+  db: DB,
+  book: ManifestBook,
+  resolved: ResolvedManifest,
+  slug: string,
+  now: Date,
+): Promise<DownloadResult> {
+  const nowIso = now.toISOString();
+  const cacheDir = path.join(config.wordbookCacheDir, safeSegment(slug), safeSegment(book.version));
+  const finalPath = path.join(cacheDir, zipFileName(book.zipUrl));
+  const partPath = `${finalPath}.part`;
+  let tempPresent = false;
+  try {
+    db.prepare("UPDATE wordbook_catalog SET status = 'downloading', last_error = NULL, updated_at = ? WHERE slug = ?").run(nowIso, slug);
+    try {
+      ensureDir(cacheDir);
+    } catch (error) {
+      throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', '无法创建词库缓存目录', { reason: truncate(errorMessage(error), 300) });
+    }
+    const buffer = await obtainZipBuffer(book, resolved);
+
+    // Validate size + SHA-256 before touching the database.
+    if (buffer.length !== book.fileSize) {
+      throw appError(502, 'WORD_BOOK_INVALID', `词库文件大小不符（期望 ${book.fileSize}，实际 ${buffer.length}）`);
+    }
+    const sha256 = createHash('sha256').update(buffer).digest('hex');
+    if (sha256.toLowerCase() !== book.sha256.toLowerCase()) {
+      throw appError(502, 'WORD_BOOK_INVALID', '词库文件 SHA-256 校验失败');
+    }
+    try {
+      fs.writeFileSync(partPath, buffer);
+      tempPresent = true;
+    } catch (error) {
+      throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', '词库文件写入缓存失败', { reason: truncate(errorMessage(error), 300) });
+    }
+    let parsed: { words: MappedWord[]; skipped: number };
+    try {
+      parsed = readWordbookZip(partPath);
+    } catch (error) {
+      throw appError(502, 'WORD_BOOK_INVALID', '词库压缩包无法解析', { reason: truncate(errorMessage(error), 300) });
+    }
+    if (!parsed.words || parsed.words.length === 0) {
+      throw appError(502, 'WORD_BOOK_INVALID', '词库压缩包中没有有效单词');
+    }
+    // 1) Transactional import/update of banks + words; a failure rolls back and keeps the previous bank data.
+    const bankId = importBookIntoBank(db, book, parsed.words, nowIso);
+    // 2) Atomically move the validated archive into its final cache path.
+    try {
+      fs.renameSync(partPath, finalPath);
+      tempPresent = false;
+    } catch (error) {
+      throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', '词库文件保存失败', { reason: truncate(errorMessage(error), 300) });
+    }
+    // 3) Only now mark the catalog entry ready.
+    db.prepare(
+      `UPDATE wordbook_catalog SET status = 'ready', last_error = NULL, downloaded_at = ?,
+         manifest_fetched_at = COALESCE(manifest_fetched_at, ?), updated_at = ? WHERE slug = ?`,
+    ).run(nowIso, nowIso, nowIso, slug);
+    return { bankId };
+  } catch (error) {
+    if (tempPresent) {
+      try {
+        fs.rmSync(partPath, { force: true });
+      } catch {
+        /* ignore */
+      }
+    }
+    try {
+      db.prepare("UPDATE wordbook_catalog SET status = 'failed', last_error = ?, updated_at = ? WHERE slug = ?").run(
+        truncate(errorMessage(error), 500), nowIso, slug,
+      );
+    } catch {
+      /* ignore catalog update errors */
+    }
+    if (error instanceof AppError) throw error;
+    // Unexpected import/fs failure: keep the contract's 502 code and expose the reason in details.
+    throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', undefined, { reason: truncate(errorMessage(error), 300) });
+  }
+}
+
+function catalogBookFromRow(row: CatalogRow): ManifestBook {
+  return {
+    slug: row.slug,
+    title: row.title,
+    description: row.description,
+    sourceBookId: row.source_book_id ?? null,
+    sortOrder: Number(row.sort_order),
+    version: row.version,
+    zipUrl: row.zip_url,
+    sha256: row.sha256,
+    fileSize: Number(row.file_size),
+    wordCount: Number(row.word_count),
+  };
+}
+
+export async function selectWordbook(db: DB, user: UserRow, slug: string, now: Date): Promise<SelectWordbookResponse> {
+  const nowIso = now.toISOString();
+  const resolved = await resolveManifest(db, now, false);
+  cleanupStaleWordbookDownloads(db, nowIso);
+
+  const catalogRow = getCatalogRow(db, slug);
+  if (!catalogRow) throw appError(404, 'WORD_BOOK_NOT_FOUND');
+  const book = resolved.manifest.books.find((item) => item.slug === slug) ?? catalogBookFromRow(catalogRow);
+
+  const existingBank = catalogRow.bank_id !== null && catalogRow.bank_id !== undefined
+    ? (db.prepare('SELECT * FROM banks WHERE id = ?').get(catalogRow.bank_id) as BankRow | undefined)
+    : undefined;
+
+  let bankId: number;
+  if (existingBank && existingBank.kind === 'official' && existingBank.version === catalogRow.version) {
+    bankId = existingBank.id;
+    // The data is already current; repair a stale failed/idle catalog marker.
+    if (catalogRow.status !== 'ready' || catalogRow.last_error !== null || catalogRow.downloaded_at === null) {
+      db.prepare(
+        "UPDATE wordbook_catalog SET status = 'ready', last_error = NULL, bank_id = ?, downloaded_at = COALESCE(downloaded_at, ?), updated_at = ? WHERE slug = ?",
+      ).run(existingBank.id, nowIso, nowIso, slug);
+    }
+  } else {
+    const inFlight = getInFlight(db);
+    let pending = inFlight.get(slug);
+    if (!pending) {
+      pending = downloadAndImport(db, book, resolved, slug, now);
+      inFlight.set(slug, pending);
+      const clear = (): void => {
+        if (inFlight.get(slug) === pending) inFlight.delete(slug);
+      };
+      pending.then(clear, clear);
+    }
+    const result = await pending;
+    bankId = result.bankId;
+  }
+
+  // Selecting a catalog entry makes it the user's current bank.
+  ensureSettings(db, user.id, nowIso);
+  db.prepare('UPDATE user_settings SET current_bank_id = ?, updated_at = ? WHERE user_id = ?').run(bankId, nowIso, user.id);
+
+  const bankRow = getAccessibleBank(db, user.id, bankId);
+  const finalCatalog = getCatalogRow(db, slug);
+  if (!finalCatalog) throw appError(404, 'WORD_BOOK_NOT_FOUND');
+  return {
+    bank: mapBank(bankRow, bankWordCount(db, bankId)),
+    catalog: mapCatalogBook(db, finalCatalog),
+  };
+}

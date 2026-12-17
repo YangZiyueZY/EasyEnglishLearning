@@ -35,7 +35,10 @@ describe('health and auth', () => {
       currentBankId: first.bankId, audioSource: 'auto', explainSource: 'auto', accent: 'us', theme: 'light',
     });
     expect(res.body.banks.map((b: { id: number }) => b.id)).toEqual([first.bankId, second.bankId]);
-    expect(res.body.banks[0]).toEqual({ id: first.bankId, slug: 'b1', title: 'First', description: 'first bank', wordCount: 3 });
+    expect(res.body.banks[0]).toEqual({
+      id: first.bankId, slug: 'b1', title: 'First', description: 'first bank', wordCount: 3,
+      kind: 'official', ownerUserId: null, version: null,
+    });
     expect(res.body.banks[1].wordCount).toBe(2);
 
     expect(res.cookie).toBeTruthy();
@@ -229,8 +232,8 @@ describe('settings', () => {
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
     }
     const missingBank = await api.patch('/api/settings', { currentBankId: 99999 });
-    expect(missingBank.status).toBe(400);
-    expect(missingBank.body.error.code).toBe('VALIDATION_ERROR');
+    expect(missingBank.status).toBe(404);
+    expect(missingBank.body.error.code).toBe('BANK_NOT_FOUND');
 
     const anon = await call(h, 'PATCH', '/api/settings', { body: { theme: 'dark' } });
     expect(anon.status).toBe(401);

@@ -2,11 +2,12 @@
 
 本项目 **Easily English Learning（易学英语）** 的源代码和原创文档以 **AGPL-3.0-only** 发布（见 [LICENSE](./LICENSE)）。以下第三方内容不属于本项目许可证的授权范围，其权利归各自权利人所有。
 
-## 1. 词库数据（不随仓库分发）
+## 1. 词库数据（随仓库 main 分发，但不纳入 AGPL）
 
 - 三本词书来自 <https://github.com/kajweb/dict>（book/ 目录：GaoZhongluan_2、GaoZhong_2、GaoZhong_3）。
 - 该仓库 README 说明数据抓取自“有道背单词”，未附独立 LICENSE 文件。
-- 本仓库 **不包含**这些词库的 zip 数据；克隆后需要用户自行下载并按 data/source-books/README.md 导入，并自行确认使用与再分发权利。
+- 本仓库的 data/source-books/ 随 main 分发这些 zip；维护者已确认有权公开分发。**词库数据不适用本项目 AGPL 许可**，权利归原方；使用者仍需自行确认适用场景下的使用与再分发权利。
+- 服务端按用户选择从 GitHub raw 下载并缓存词库；数据源与更新方式见 data/source-books/README.md。
 - 本项目与有道、kajweb 或其他词库权利人无关联、未获其背书。
 
 ## 2. 词典与发音数据源

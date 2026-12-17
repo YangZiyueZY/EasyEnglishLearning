@@ -13,5 +13,3 @@ test-results/
 *.log
 *.tsbuildinfo
 
-# Third-party wordbook zips are not redistributed in this repository
-data/source-books/*.zip

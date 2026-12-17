@@ -44,7 +44,10 @@ describe('print data', () => {
 
     const res = await api.get(`/api/print/daily?bankId=${bank.bankId}&date=${TODAY}`);
     expect(res.status).toBe(200);
-    expect(res.body.bank).toEqual({ id: bank.bankId, slug: 'core', title: '核心词库', description: 'desc', wordCount: 6 });
+    expect(res.body.bank).toEqual({
+      id: bank.bankId, slug: 'core', title: '核心词库', description: 'desc', wordCount: 6,
+      kind: 'official', ownerUserId: null, version: null,
+    });
     expect(res.body.date).toBe(TODAY);
     expect(res.body.count).toBe(3);
     expect(res.body.words.map((w: { id: number }) => w.id)).toEqual([ids[1], ids[4], ids[0]]);
@@ -99,7 +102,7 @@ describe('print data', () => {
     }
     const missingBank = await api.get('/api/print/daily?bankId=99999&date=2026-03-01');
     expect(missingBank.status).toBe(404);
-    expect(missingBank.body.error.code).toBe('NOT_FOUND');
+    expect(missingBank.body.error.code).toBe('BANK_NOT_FOUND');
 
     seedUserWord(h, { userId: user.userId, bankId: bank.bankId, wordId: bank.wordIds[0]!, status: 'learned', learnedOn: TODAY, firstHeardAt: '2026-03-01T04:00:00.000Z' });
     const pdf = await api.get(`/api/print/pdf?bankId=${bank.bankId}&date=${TODAY}&ipa=1`);

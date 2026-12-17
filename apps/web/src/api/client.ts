@@ -2,6 +2,9 @@ import type {
   AnswerResponse, AntiToday, Bank, Bootstrap, CalendarData, CreateSessionResponse, DailyReportResponse,
   DictionaryResult, HeardResponse, HomeData, PrintData, ScreenResponse, SessionKind, SessionSnapshot,
   Settings, SourceChoice, Accent, UndoResponse,
+  AddCustomWordsResult, BatchDeleteWordsResult, CustomBankDetail, CustomBankExportFormat, CustomBankImportFormat,
+  CustomBankInput, CustomBankPatch, CustomWord, CustomWordInput, CustomWordPatch, DeleteCustomBankResult,
+  EnrichCustomBankResult, ImportCustomBankResult, SelectCatalogResponse, WordbookListResponse,
 } from './types';
 
 export class ApiError extends Error {
@@ -52,6 +55,31 @@ async function request<T>(path: string, options: { method?: string; body?: unkno
   return (await res.json()) as T;
 }
 
+/** 解析 Content-Disposition 里的文件名（支持 RFC 5987 filename*）。 */
+function filenameFromDisposition(header: string | null): string | null {
+  if (!header) return null;
+  const star = /filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;]+)/i.exec(header);
+  if (star) {
+    const raw = star[1].trim().replace(/^"|"$/g, '');
+    try { return decodeURIComponent(raw); } catch { return raw; }
+  }
+  const plain = /filename\s*=\s*"?([^";]+)"?/i.exec(header);
+  return plain ? plain[1].trim() : null;
+}
+
+/** 带登录凭据下载文件；GET 不需要 CSRF 头。失败时按 ApiError 解析 JSON 错误体。 */
+async function downloadFile(path: string): Promise<{ blob: Blob; filename: string | null }> {
+  let res: Response;
+  try {
+    res = await fetch(path, { headers: { Accept: '*/*' }, credentials: 'include' });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', '网络连接失败，无法下载文件');
+  }
+  if (!res.ok) throw await parseError(res);
+  const blob = await res.blob();
+  return { blob, filename: filenameFromDisposition(res.headers.get('Content-Disposition')) };
+}
+
 export const api = {
   me: () => request<Bootstrap>('/api/auth/me'),
   login: (username: string, password: string) => request<Bootstrap>('/api/auth/login', { method: 'POST', body: { username, password } }),
@@ -98,6 +126,43 @@ export const api = {
     if (!res.ok) throw await parseError(res);
     return await res.blob();
   },
+
+  /* ---------- 词库中心 / 官方词库 ---------- */
+  listWordbooks: (options: { refresh?: boolean } = {}) =>
+    request<WordbookListResponse>(`/api/wordbooks${options.refresh ? '?refresh=1' : ''}`),
+  refreshWordbooks: () => request<WordbookListResponse>('/api/wordbooks/refresh', { method: 'POST', body: {} }),
+  selectCatalogBook: (slug: string) =>
+    request<SelectCatalogResponse>(`/api/wordbooks/catalog/${encodeURIComponent(slug)}/select`, { method: 'POST', body: {} }),
+
+  /* ---------- 自建词库 ---------- */
+  createCustomBank: (input: CustomBankInput) =>
+    request<{ bank: Bank }>('/api/custom-banks', { method: 'POST', body: input }),
+  getCustomBank: (id: number, params: { q?: string; limit?: number; offset?: number } = {}) => {
+    const q = new URLSearchParams();
+    if (params.q) q.set('q', params.q);
+    if (params.limit !== undefined) q.set('limit', String(params.limit));
+    if (params.offset !== undefined) q.set('offset', String(params.offset));
+    const qs = q.toString();
+    return request<CustomBankDetail>(`/api/custom-banks/${id}${qs ? `?${qs}` : ''}`);
+  },
+  updateCustomBank: (id: number, patch: CustomBankPatch) =>
+    request<{ bank: Bank }>(`/api/custom-banks/${id}`, { method: 'PATCH', body: patch }),
+  deleteCustomBank: (id: number) =>
+    request<DeleteCustomBankResult>(`/api/custom-banks/${id}`, { method: 'DELETE' }),
+  addCustomWords: (id: number, words: CustomWordInput[]) =>
+    request<AddCustomWordsResult>(`/api/custom-banks/${id}/words`, { method: 'POST', body: { words } }),
+  updateCustomWord: (id: number, wordId: number, patch: CustomWordPatch) =>
+    request<{ word: CustomWord }>(`/api/custom-banks/${id}/words/${wordId}`, { method: 'PATCH', body: patch }),
+  deleteCustomWord: (id: number, wordId: number) =>
+    request<{ ok: true }>(`/api/custom-banks/${id}/words/${wordId}`, { method: 'DELETE' }),
+  batchDeleteCustomWords: (id: number, wordIds: number[]) =>
+    request<BatchDeleteWordsResult>(`/api/custom-banks/${id}/words/batch-delete`, { method: 'POST', body: { wordIds } }),
+  importCustomBank: (id: number, format: CustomBankImportFormat, content: string) =>
+    request<ImportCustomBankResult>(`/api/custom-banks/${id}/import`, { method: 'POST', body: { format, content } }),
+  exportCustomBank: (id: number, format: CustomBankExportFormat) =>
+    downloadFile(`/api/custom-banks/${id}/export?format=${format}`),
+  enrichCustomBank: (id: number) =>
+    request<EnrichCustomBankResult>(`/api/custom-banks/${id}/enrich`, { method: 'POST', body: {} }),
 };
 
 export type { Bank };

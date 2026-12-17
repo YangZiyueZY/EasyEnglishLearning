@@ -2,6 +2,7 @@ import type { DB } from '../db/client.ts';
 import type { Accent, SourceChoice } from '../providers/dictionary.ts';
 import type { BankRow, SettingsRow, Theme, UserRow } from '../lib/rows.ts';
 import type { BankApi, BootstrapResponse, SettingsApi, UserApi } from '../lib/api-types.ts';
+import { bankWordCount, getAccessibleBank, listAccessibleBanks, mapBank } from './bankAccess.ts';
 
 export const SOURCE_CHOICES: readonly SourceChoice[] = ['auto', 'iciba', 'baidu', 'youdao'];
 export const ACCENT_CHOICES: readonly Accent[] = ['us', 'uk'];
@@ -21,44 +22,64 @@ export function mapSettings(row: SettingsRow): SettingsApi {
   };
 }
 
-export function listBanks(db: DB): BankApi[] {
-  const rows = db.prepare(
-    `SELECT b.id AS id, b.slug AS slug, b.title AS title, b.description AS description,
-            (SELECT COUNT(*) FROM words w WHERE w.bank_id = b.id) AS word_count
-     FROM banks b ORDER BY b.sort_order ASC, b.id ASC`,
-  ).all() as Array<Pick<BankRow, 'id' | 'slug' | 'title' | 'description'> & { word_count: number }>;
-  return rows.map((row) => ({
-    id: row.id,
-    slug: row.slug,
-    title: row.title,
-    description: row.description,
-    wordCount: Number(row.word_count),
-  }));
+/**
+ * List banks as BankApi. With a userId, only banks accessible to that user are
+ * returned (downloaded official banks + the user's own custom banks).
+ * Without a userId all banks are returned (legacy helper; routes must not use it).
+ */
+export function listBanks(db: DB, userId?: number): BankApi[] {
+  const rows = userId === undefined
+    ? (db.prepare('SELECT * FROM banks ORDER BY sort_order ASC, id ASC').all() as BankRow[])
+    : listAccessibleBanks(db, userId);
+  return rows.map((row) => mapBank(row, bankWordCount(db, row.id)));
+}
+
+export function listAccessibleBankApis(db: DB, userId: number): BankApi[] {
+  return listAccessibleBanks(db, userId).map((row) => mapBank(row, bankWordCount(db, row.id)));
+}
+
+/** Access-controlled single-bank lookup; throws 404 BANK_NOT_FOUND when missing or private. */
+export function getAccessibleBankApi(db: DB, userId: number, bankId: number): BankApi {
+  const row = getAccessibleBank(db, userId, bankId);
+  return mapBank(row, bankWordCount(db, bankId));
 }
 
 export function getBank(db: DB, bankId: number): BankApi | null {
-  const row = db.prepare(
-    `SELECT b.id AS id, b.slug AS slug, b.title AS title, b.description AS description,
-            (SELECT COUNT(*) FROM words w WHERE w.bank_id = b.id) AS word_count
-     FROM banks b WHERE b.id = ?`,
-  ).get(bankId) as (Pick<BankRow, 'id' | 'slug' | 'title' | 'description'> & { word_count: number }) | undefined;
-  if (!row) return null;
-  return {
-    id: row.id,
-    slug: row.slug,
-    title: row.title,
-    description: row.description,
-    wordCount: Number(row.word_count),
-  };
+  const row = db.prepare('SELECT * FROM banks WHERE id = ?').get(bankId) as BankRow | undefined;
+  return row ? mapBank(row, bankWordCount(db, bankId)) : null;
+}
+
+function firstAccessibleBankId(db: DB, userId: number): number | null {
+  const first = listAccessibleBanks(db, userId)[0];
+  return first ? first.id : null;
+}
+
+function isBankAccessible(db: DB, userId: number, bankId: number): boolean {
+  const bank = db.prepare('SELECT id, kind, owner_user_id FROM banks WHERE id = ?').get(bankId) as
+    | { id: number; kind: string; owner_user_id: number | null }
+    | undefined;
+  if (!bank) return false;
+  return bank.kind !== 'custom' || bank.owner_user_id === userId;
 }
 
 export function ensureSettings(db: DB, userId: number, nowIso: string): SettingsRow {
-  db.prepare(
-    `INSERT OR IGNORE INTO user_settings (user_id, current_bank_id, updated_at)
-     VALUES (?, (SELECT id FROM banks ORDER BY sort_order ASC, id ASC LIMIT 1), ?)`,
-  ).run(userId, nowIso);
-  const row = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
-  if (!row) throw new Error(`user_settings missing for user ${userId}`);
+  let row = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
+  if (!row) {
+    const first = firstAccessibleBankId(db, userId);
+    db.prepare(
+      'INSERT OR IGNORE INTO user_settings (user_id, current_bank_id, updated_at) VALUES (?, ?, ?)',
+    ).run(userId, first, nowIso);
+    row = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as SettingsRow | undefined;
+    if (!row) throw new Error(`user_settings missing for user ${userId}`);
+    return row;
+  }
+  // Defensive: a current bank that was deleted or belongs to another user's custom
+  // bank must not leak into bootstrap / defaults.
+  if (row.current_bank_id !== null && !isBankAccessible(db, userId, row.current_bank_id)) {
+    const fallback = firstAccessibleBankId(db, userId);
+    db.prepare('UPDATE user_settings SET current_bank_id = ?, updated_at = ? WHERE user_id = ?').run(fallback, nowIso, userId);
+    row = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as SettingsRow;
+  }
   return row;
 }
 
@@ -66,7 +87,7 @@ export function getBootstrap(db: DB, userId: number, nowIso: string): BootstrapR
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
   if (!user) throw new Error(`user ${userId} not found`);
   const settings = ensureSettings(db, userId, nowIso);
-  return { user: mapUser(user), settings: mapSettings(settings), banks: listBanks(db) };
+  return { user: mapUser(user), settings: mapSettings(settings), banks: listAccessibleBankApis(db, userId) };
 }
 
 export interface SettingsPatch {

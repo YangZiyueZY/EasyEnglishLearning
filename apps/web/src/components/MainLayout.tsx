@@ -1,4 +1,4 @@
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from './Toast';
 import { Glyph } from './Glyph';
@@ -7,6 +7,7 @@ import type { ChangeEvent } from 'react';
 const NAV = [
   { to: '/learn', eyebrow: 'LEARN', label: '学习', glyph: 'book' as const },
   { to: '/anti', eyebrow: 'ANTI-FORGET', label: '抗遗忘', glyph: 'clock' as const },
+  { to: '/wordbooks', eyebrow: 'LIBRARY', label: '词库', glyph: 'library' as const },
   { to: '/profile', eyebrow: 'PROFILE', label: '个人主页', glyph: 'user' as const },
 ];
 
@@ -14,7 +15,10 @@ export function MainLayout() {
   const { settings, banks, updateSettings } = useAuth();
   const toast = useToast();
   const navigate = useNavigate();
-  const currentBankId = settings?.currentBankId ?? banks[0]?.id ?? null;
+  // 只列可访问词库（已下载官方词库 + 当前用户自建词库）；当前词库不在列表时回退到第一本。
+  const currentBankId = banks.some((b) => b.id === settings?.currentBankId)
+    ? settings!.currentBankId
+    : banks[0]?.id ?? null;
 
   async function changeBank(e: ChangeEvent<HTMLSelectElement>) {
     const next = Number(e.target.value);
@@ -54,7 +58,7 @@ export function MainLayout() {
               <label className="bank-switch">
                 <span className="eyebrow bank-switch__label">// 词库</span>
                 <select value={currentBankId ?? ''} onChange={(e) => void changeBank(e)} aria-label="切换词库" className="select bank-switch__select">
-                  {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.title}</option>)}
+                  {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.title}{bank.kind === 'custom' ? '（自建）' : ''}</option>)}
                 </select>
               </label>
             )}
@@ -70,7 +74,7 @@ export function MainLayout() {
 
       {banks.length === 0 && (
         <div className="setup-banner" role="status">
-          还没有可用词库。请在后端运行 <code>pnpm db:seed</code> 导入词书后刷新页面。
+          还没有可用词库。请在后端运行 <code>pnpm db:seed</code> 导入词书，或前往 <Link to="/wordbooks">词库中心</Link> 下载官方词库。
         </div>
       )}
 
@@ -78,7 +82,7 @@ export function MainLayout() {
         <Outlet />
       </main>
 
-      <nav className="mobile-tabs" aria-label="移动端主导航">
+      <nav className="mobile-tabs mobile-tabs--4" aria-label="移动端主导航">
         {NAV.map((item) => (
           <NavLink key={item.to} to={item.to} className={({ isActive }) => `mobile-tabs__item ${isActive ? 'is-active' : ''}`}>
             <Glyph name={item.glyph} size={18} />

@@ -1,9 +1,9 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import type { AppContext } from '../lib/context.ts';
-import { appError } from '../lib/errors.ts';
 import { parseWith } from '../lib/validate.ts';
 import { requireUser } from '../auth/guard.ts';
+import { getAccessibleBank } from '../services/bankAccess.ts';
 import { updateSettings } from '../services/users.ts';
 
 const settingsPatchSchema = z.object({
@@ -19,8 +19,8 @@ export function registerSettingsRoutes(app: FastifyInstance, ctx: AppContext): v
     const user = requireUser(req, ctx);
     const patch = parseWith(settingsPatchSchema, req.body);
     if (patch.currentBankId !== undefined && patch.currentBankId !== null) {
-      const bank = ctx.db.prepare('SELECT id FROM banks WHERE id = ?').get(patch.currentBankId) as { id: number } | undefined;
-      if (!bank) throw appError(400, 'VALIDATION_ERROR', '词库不存在', { field: 'currentBankId' });
+      // Only banks accessible to this user may be selected (404 BANK_NOT_FOUND otherwise).
+      getAccessibleBank(ctx.db, user.id, patch.currentBankId);
     }
     const nowIso = ctx.now().toISOString();
     const settings = updateSettings(ctx.db, user.id, patch, nowIso);

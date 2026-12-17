@@ -3,7 +3,8 @@ import type { CSSProperties } from 'react';
 export type GlyphName =
   | 'check' | 'x' | 'play' | 'volume' | 'book' | 'settings' | 'sun' | 'moon'
   | 'arrow-left' | 'arrow-right' | 'chevron-left' | 'chevron-right' | 'shuffle'
-  | 'calendar' | 'download' | 'printer' | 'user' | 'close' | 'refresh' | 'clock';
+  | 'calendar' | 'download' | 'printer' | 'user' | 'close' | 'refresh' | 'clock'
+  | 'library' | 'plus' | 'upload' | 'image' | 'trash' | 'edit' | 'search' | 'sparkles';
 
 const paths: Record<GlyphName, React.ReactNode> = {
   check: <path d="M4 12.5l5 5L20 6.5" />,
@@ -26,6 +27,14 @@ const paths: Record<GlyphName, React.ReactNode> = {
   close: <path d="M5 5l14 14M19 5L5 19" />,
   refresh: <><path d="M20 11a8 8 0 10-2.3 6.7M20 4v7h-7" /></>,
   clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v6l4 2" /></>,
+  library: <><rect x="3" y="4" width="4" height="16" /><rect x="9" y="4" width="4" height="16" /><path d="M15.5 5.2l3.6-.8 3.2 15.2-3.6.8z" /><path d="M2 21h20" /></>,
+  plus: <path d="M12 4v16M4 12h16" />,
+  upload: <><path d="M12 16V4M7 9l5-5 5 5M4 20h16" /></>,
+  image: <><rect x="3" y="4" width="18" height="16" /><circle cx="8.5" cy="9.5" r="1.5" /><path d="M20 15.5l-4.5-4.5-5 5-2.5-2.5-4 4" /></>,
+  trash: <><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" /></>,
+  edit: <><path d="M4 20l4.5-1L20 7.5 16.5 4 5 15.5 4 20z" /><path d="M13.5 7l3.5 3.5" /></>,
+  search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>,
+  sparkles: <><path d="M11 3l1.7 4.8L17.5 9.5l-4.8 1.7L11 16l-1.7-4.8L4.5 9.5l4.8-1.7L11 3z" /><path d="M18.5 14l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9.9-2.4z" /></>,
 };
 
 export function Glyph({ name, size = 20, className, style }: { name: GlyphName; size?: number; className?: string; style?: CSSProperties }) {

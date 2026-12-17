@@ -20,6 +20,38 @@ export function openDb(dbPath: string = config.databasePath): DB {
 
 export function applySchema(db: DB): void {
   db.exec(fs.readFileSync(SCHEMA_PATH, 'utf8'));
+  migrateSchema(db);
+}
+
+function hasColumn(db: DB, table: string, column: string): boolean {
+  const rows = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+  return rows.some((row) => row.name === column);
+}
+
+/**
+ * Idempotent additive migrations for databases created before the wordbook /
+ * custom-bank / AI feature phase. Fresh databases already have every column.
+ */
+export function migrateSchema(db: DB): void {
+  if (!hasColumn(db, 'banks', 'kind')) {
+    db.exec("ALTER TABLE banks ADD COLUMN kind TEXT NOT NULL DEFAULT 'official'");
+  }
+  if (!hasColumn(db, 'banks', 'owner_user_id')) {
+    db.exec('ALTER TABLE banks ADD COLUMN owner_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE');
+  }
+  if (!hasColumn(db, 'banks', 'version')) {
+    db.exec('ALTER TABLE banks ADD COLUMN version TEXT');
+  }
+  if (!hasColumn(db, 'words', 'enrichment_status')) {
+    db.exec("ALTER TABLE words ADD COLUMN enrichment_status TEXT NOT NULL DEFAULT 'done'");
+  }
+  if (!hasColumn(db, 'words', 'enriched_at')) {
+    db.exec('ALTER TABLE words ADD COLUMN enriched_at TEXT');
+  }
+  // The base schema creates these tables; ensure indexes exist for older DBs too.
+  db.exec('CREATE INDEX IF NOT EXISTS idx_banks_owner ON banks(owner_user_id, kind)');
+  db.exec("CREATE INDEX IF NOT EXISTS idx_words_enrichment ON words(enrichment_status) WHERE enrichment_status != 'done'");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_wordbook_catalog_bank ON wordbook_catalog(bank_id)');
 }
 
 export function initDb(dbPath: string = config.databasePath): DB {

@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/Toast';
 import { Glyph } from '../components/Glyph';
@@ -70,6 +70,10 @@ export function SettingsPage() {
             <div className="eyebrow">// ABOUT THE SOURCES</div>
             <p>发音与释义来自你指定的三个站点：爱词霸、百度、有道。抓取在后端完成并缓存；站点不可用时自动回退到其它站点，最终使用本地词库释义和浏览器 TTS。AI 释义本期不接入。</p>
           </div>
+          <div className="settings-panel__actions">
+            <Link to="/wordbooks/ai" className="btn btn--secondary"><Glyph name="image" size={16} /> AI 识图设置</Link>
+          </div>
+          <p className="field__hint">AI 识图（拍照或上传图片识别单词）的提供商、模型与 API Key 只保存在当前浏览器，不会上传到本站服务器。</p>
         </section>
 
         <section className="panel settings-panel" aria-labelledby="set-appearance">

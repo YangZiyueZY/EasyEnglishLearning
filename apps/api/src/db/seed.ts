@@ -32,6 +32,7 @@ export function seedDatabase(dbPath: string = config.databasePath): SeedSummary 
         `SELECT b.id AS id, b.slug AS slug, b.title AS title, COUNT(w.id) AS wordCount
          FROM banks b
          LEFT JOIN words w ON w.bank_id = b.id
+         WHERE b.kind = 'official'
          GROUP BY b.id
          ORDER BY b.sort_order ASC, b.id ASC`,
       )

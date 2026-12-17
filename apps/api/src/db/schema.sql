@@ -24,6 +24,9 @@ CREATE TABLE IF NOT EXISTS banks (
   description TEXT NOT NULL DEFAULT '',
   source_book_id TEXT,
   sort_order INTEGER NOT NULL DEFAULT 0,
+  kind TEXT NOT NULL DEFAULT 'official' CHECK(kind IN ('official','custom')),
+  owner_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  version TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -44,6 +47,8 @@ CREATE TABLE IF NOT EXISTS words (
   memory_note TEXT,
   audio_us_param TEXT,
   audio_uk_param TEXT,
+  enrichment_status TEXT NOT NULL DEFAULT 'done' CHECK(enrichment_status IN ('pending','done','failed')),
+  enriched_at TEXT,
   created_at TEXT NOT NULL,
   UNIQUE(bank_id, normalized)
 );
@@ -173,4 +178,29 @@ CREATE TABLE IF NOT EXISTS dictionary_cache (
   payload_json TEXT NOT NULL,
   fetched_at TEXT NOT NULL,
   expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS wordbook_catalog (
+  slug TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  source_book_id TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  version TEXT NOT NULL,
+  zip_url TEXT NOT NULL,
+  sha256 TEXT NOT NULL,
+  file_size INTEGER NOT NULL DEFAULT 0,
+  word_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'idle' CHECK(status IN ('idle','downloading','ready','failed')),
+  bank_id INTEGER REFERENCES banks(id) ON DELETE SET NULL,
+  last_error TEXT,
+  downloaded_at TEXT,
+  manifest_fetched_at TEXT,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_wordbook_catalog_bank ON wordbook_catalog(bank_id);
+
+CREATE TABLE IF NOT EXISTS app_meta (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
 );

@@ -292,7 +292,10 @@ describe('home statistics', () => {
 
     const home = await api.get(`/api/banks/${bank.bankId}/home`);
     expect(home.status).toBe(200);
-    expect(home.body.bank).toEqual({ id: bank.bankId, slug: 'core', title: '核心词库', description: '', wordCount: 12 });
+    expect(home.body.bank).toEqual({
+      id: bank.bankId, slug: 'core', title: '核心词库', description: '', wordCount: 12,
+      kind: 'official', ownerUserId: null, version: null,
+    });
     expect(home.body.today).toBe('2026-03-01');
     expect(home.body.stats).toEqual({
       total: 12, known: 2, toLearn: 2, learning: 3, learned: 0, unseen: 5,
@@ -317,7 +320,7 @@ describe('home statistics', () => {
 
     const missing = await api.get('/api/banks/99999/home');
     expect(missing.status).toBe(404);
-    expect(missing.body.error.code).toBe('NOT_FOUND');
+    expect(missing.body.error.code).toBe('BANK_NOT_FOUND');
     const anon = await call(h, 'GET', `/api/banks/${bank.bankId}/home`);
     expect(anon.status).toBe(401);
 

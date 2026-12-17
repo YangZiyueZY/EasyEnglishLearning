@@ -7,6 +7,7 @@ export type SessionStatus = 'active' | 'completed' | 'abandoned';
 export type SessionResult = 'known' | 'forgot';
 export type WordStatus = 'known' | 'to_learn' | 'learning' | 'learned';
 export type SessionWordSource = 'screened_unknown' | 'today' | 'weighted' | 'due';
+export type BankKind = 'official' | 'custom';
 
 export interface UserRow {
   id: number;
@@ -33,6 +34,9 @@ export interface BankRow {
   description: string;
   source_book_id: string | null;
   sort_order: number;
+  kind: BankKind;
+  owner_user_id: number | null;
+  version: string | null;
   created_at: string;
 }
 
@@ -42,6 +46,9 @@ export interface BankApi {
   title: string;
   description: string;
   wordCount: number;
+  kind: BankKind;
+  ownerUserId: number | null;
+  version: string | null;
 }
 
 export interface WordRow {
@@ -61,6 +68,8 @@ export interface WordRow {
   memory_note: string | null;
   audio_us_param: string | null;
   audio_uk_param: string | null;
+  enrichment_status: 'pending' | 'done' | 'failed';
+  enriched_at: string | null;
   created_at: string;
 }
 

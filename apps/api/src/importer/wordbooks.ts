@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import AdmZip from 'adm-zip';
 import type { DB } from '../db/client.ts';
-import { config } from '../config.ts';
+import { config, resolveFromRoot } from '../config.ts';
 
 export interface ImportResult {
   banks: number;
@@ -10,14 +11,178 @@ export interface ImportResult {
   perBank: Array<{ slug: string; inserted: number; skipped: number }>;
 }
 
-interface ManifestBook {
+/** One official wordbook entry from manifest v2. */
+export interface ManifestBook {
   slug: string;
   title: string;
-  sourceBookId?: string;
-  file: string;
-  wordCount?: number;
-  sortOrder?: number;
-  description?: string;
+  description: string;
+  sourceBookId: string | null;
+  sortOrder: number;
+  version: string;
+  /** Relative (e.g. data/source-books/x.zip) or absolute http(s) URL. */
+  zipUrl: string;
+  sha256: string;
+  fileSize: number;
+  wordCount: number;
+}
+
+/** Parsed data/source-books/manifest.json (schema version 2). */
+export interface WordbookManifestV2 {
+  schemaVersion: 2;
+  updatedAt: string;
+  books: ManifestBook[];
+}
+
+export class ManifestValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ManifestValidationError';
+  }
+}
+
+function nonEmptyString(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+function nonNegativeInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+}
+
+/**
+ * Validate and normalize a manifest v2 payload (JSON string or parsed object).
+ * Throws ManifestValidationError with a descriptive message on invalid data.
+ * Books keep their manifest order.
+ */
+export function parseManifest(input: unknown): WordbookManifestV2 {
+  let raw: unknown = input;
+  if (typeof input === 'string') {
+    try {
+      raw = JSON.parse(input);
+    } catch (error) {
+      throw new ManifestValidationError(
+        `manifest JSON 解析失败: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+  }
+  if (!isRecord(raw)) throw new ManifestValidationError('manifest 必须是 JSON 对象');
+  if (raw.schemaVersion !== 2) {
+    throw new ManifestValidationError(
+      `不支持的 manifest schemaVersion: ${String(raw.schemaVersion)}（仅支持 2）`,
+    );
+  }
+  const updatedAt = nonEmptyString(raw.updatedAt);
+  if (!updatedAt || Number.isNaN(Date.parse(updatedAt))) {
+    throw new ManifestValidationError('manifest.updatedAt 必须是有效的 ISO 时间字符串');
+  }
+  if (!Array.isArray(raw.books) || raw.books.length === 0) {
+    throw new ManifestValidationError('manifest.books 必须是非空数组');
+  }
+
+  const books: ManifestBook[] = [];
+  const seenSlugs = new Set<string>();
+  raw.books.forEach((item, index) => {
+    const where = `manifest.books[${index}]`;
+    if (!isRecord(item)) throw new ManifestValidationError(`${where} 必须是对象`);
+    const slug = nonEmptyString(item.slug);
+    if (!slug) throw new ManifestValidationError(`${where}.slug 必须是非空字符串`);
+    if (seenSlugs.has(slug)) {
+      throw new ManifestValidationError(`manifest.books 存在重复 slug: ${slug}`);
+    }
+    seenSlugs.add(slug);
+
+    const title = nonEmptyString(item.title);
+    if (!title) throw new ManifestValidationError(`${where}.title 必须是非空字符串 (${slug})`);
+
+    let description = '';
+    if (item.description !== undefined && item.description !== null) {
+      if (typeof item.description !== 'string') {
+        throw new ManifestValidationError(`${where}.description 必须是字符串 (${slug})`);
+      }
+      description = item.description.trim();
+    }
+
+    let sourceBookId: string | null = null;
+    if (item.sourceBookId !== undefined && item.sourceBookId !== null) {
+      sourceBookId = nonEmptyString(item.sourceBookId);
+      if (!sourceBookId) {
+        throw new ManifestValidationError(
+          `${where}.sourceBookId 必须是非空字符串或 null (${slug})`,
+        );
+      }
+    }
+
+    let sortOrder = index + 1;
+    if (item.sortOrder !== undefined) {
+      if (typeof item.sortOrder !== 'number' || !Number.isFinite(item.sortOrder)) {
+        throw new ManifestValidationError(`${where}.sortOrder 必须是数字 (${slug})`);
+      }
+      sortOrder = item.sortOrder;
+    }
+
+    const version = nonEmptyString(item.version);
+    if (!version) throw new ManifestValidationError(`${where}.version 必须是非空字符串 (${slug})`);
+    const zipUrl = nonEmptyString(item.zipUrl);
+    if (!zipUrl) throw new ManifestValidationError(`${where}.zipUrl 必须是非空字符串 (${slug})`);
+    const sha256 = nonEmptyString(item.sha256);
+    if (!sha256 || !/^[a-f0-9]{64}$/i.test(sha256)) {
+      throw new ManifestValidationError(
+        `${where}.sha256 必须是 64 位十六进制 SHA-256 (${slug})`,
+      );
+    }
+    const fileSize = nonNegativeInteger(item.fileSize);
+    if (fileSize === null) {
+      throw new ManifestValidationError(`${where}.fileSize 必须是非负整数 (${slug})`);
+    }
+    const wordCount = nonNegativeInteger(item.wordCount);
+    if (wordCount === null) {
+      throw new ManifestValidationError(`${where}.wordCount 必须是非负整数 (${slug})`);
+    }
+
+    books.push({
+      slug,
+      title,
+      description,
+      sourceBookId,
+      sortOrder,
+      version,
+      zipUrl,
+      sha256: sha256.toLowerCase(),
+      fileSize,
+      wordCount,
+    });
+  });
+
+  return { schemaVersion: 2, updatedAt, books };
+}
+
+/**
+ * Read and validate the manifest v2 file. Defaults to
+ * data/source-books/manifest.json (config.sourceBooksDir).
+ */
+export function readManifest(
+  manifestPath: string = path.join(config.sourceBooksDir, 'manifest.json'),
+): WordbookManifestV2 {
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`Wordbook manifest not found: ${manifestPath}`);
+  }
+  return parseManifest(fs.readFileSync(manifestPath, 'utf8'));
+}
+
+/** SHA-256 hex digest of a local file (used to verify manifest integrity). */
+export function computeFileSha256(filePath: string): string {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+/** Resolve the local zip for a manifest book: repo-relative zipUrl, then source-books by basename. */
+function resolveLocalZipPath(book: ManifestBook): string {
+  const candidates: string[] = [];
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(book.zipUrl)) {
+    candidates.push(resolveFromRoot(book.zipUrl));
+  }
+  candidates.push(path.join(config.sourceBooksDir, path.basename(book.zipUrl)));
+  return candidates.find((candidate) => fs.existsSync(candidate)) ?? candidates[candidates.length - 1];
 }
 
 /** One row ready to be inserted into `words`. */
@@ -210,7 +375,9 @@ export function mapWordEntry(entry: unknown, fallbackRank: number): MappedWord |
 /** Read a source-book zip and return every JSONL record's mapped word. */
 export function readWordbookZip(zipPath: string): { words: MappedWord[]; skipped: number } {
   if (!fs.existsSync(zipPath)) {
-    throw new Error(`Wordbook zip not found: ${zipPath}. 本仓库不随附第三方词库；请阅读 data/source-books/README.md，从来源仓库自备对应 zip 后重试。`);
+    throw new Error(
+      `Wordbook zip not found: ${zipPath}. 词库 zip 由项目仓库随 data/source-books/ 提供；请确认 zip 已随仓库检出，并检查 manifest 中的 zipUrl 与文件名是否正确。`,
+    );
   }
   const zip = new AdmZip(zipPath);
   const entry = zip
@@ -223,7 +390,9 @@ export function readWordbookZip(zipPath: string): { words: MappedWord[]; skipped
         !path.basename(e.entryName).startsWith('.'),
     );
   if (!entry) {
-    throw new Error(`No JSON data file inside wordbook zip: ${zipPath}`);
+    throw new Error(
+      `No JSON data file inside wordbook zip: ${zipPath}. 请检查 manifest 指向的 zip 是否为完整有效的词库文件。`,
+    );
   }
   const raw = zip.readAsText(entry);
   const words: MappedWord[] = [];
@@ -249,40 +418,17 @@ export function readWordbookZip(zipPath: string): { words: MappedWord[]; skipped
   return { words, skipped };
 }
 
-function readManifest(): ManifestBook[] {
-  const manifestPath = path.join(config.sourceBooksDir, 'manifest.json');
-  if (!fs.existsSync(manifestPath)) {
-    throw new Error(`Wordbook manifest not found: ${manifestPath}`);
-  }
-  const parsed: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
-  if (!Array.isArray(parsed)) throw new Error('manifest.json must contain an array');
-  const books: ManifestBook[] = [];
-  for (const item of parsed) {
-    if (!isRecord(item)) continue;
-    const slug = text(item.slug);
-    const title = text(item.title);
-    const file = text(item.file);
-    if (!slug || !title || !file) continue;
-    books.push({
-      slug,
-      title,
-      file,
-      sourceBookId: text(item.sourceBookId) ?? undefined,
-      description: text(item.description) ?? '',
-      sortOrder: typeof item.sortOrder === 'number' && Number.isFinite(item.sortOrder) ? item.sortOrder : books.length + 1,
-      wordCount: typeof item.wordCount === 'number' ? item.wordCount : undefined,
-    });
-  }
-  books.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
-  return books;
-}
-
 /**
- * Import every wordbook listed in data/source-books/manifest.json.
+ * Import every official wordbook listed in data/source-books/manifest.json (v2).
  *
- * - Creates/updates banks by slug (`source_book_id`, title, description, sort_order).
- * - Inserts words keeping the first occurrence of each normalized headword.
- * - Fully idempotent: a second call inserts nothing and leaves existing rows untouched.
+ * - Creates/updates official banks by slug (kind='official', owner_user_id=NULL,
+ *   version=book.version, source_book_id, title, description, sort_order).
+ * - Verifies each local zip against manifest sha256/fileSize before importing.
+ * - Inserts words keeping the first occurrence of each normalized headword;
+ *   existing word rows, bank ids and user progress are left untouched.
+ * - Registers each book in wordbook_catalog as ready (bank_id, version, sha256,
+ *   file_size, word_count, zip_url, timestamps, last_error=NULL).
+ * - Fully idempotent: a second call inserts nothing and preserves ready state.
  *
  * `words` in the result is the number of rows inserted by this call;
  * `skipped` counts duplicate/invalid lines and rows that already existed.
@@ -290,18 +436,27 @@ function readManifest(): ManifestBook[] {
 export function importWordbooks(db: DB): ImportResult {
   const manifest = readManifest();
   const now = new Date().toISOString();
+  const orderedBooks = manifest.books
+    .map((book, index) => ({ book, index }))
+    .sort((a, b) => a.book.sortOrder - b.book.sortOrder || a.index - b.index)
+    .map((item) => item.book);
 
+  const selectAnyBank = db.prepare('SELECT id, kind FROM banks WHERE slug = ?');
   const upsertBank = db.prepare(`
-    INSERT INTO banks (slug, title, description, source_book_id, sort_order, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO banks (slug, title, description, source_book_id, sort_order, kind, owner_user_id, version, created_at)
+    VALUES (?, ?, ?, ?, ?, 'official', NULL, ?, ?)
     ON CONFLICT(slug) DO UPDATE SET
       title = excluded.title,
       description = excluded.description,
       source_book_id = excluded.source_book_id,
-      sort_order = excluded.sort_order
+      sort_order = excluded.sort_order,
+      kind = 'official',
+      owner_user_id = NULL,
+      version = excluded.version
   `);
   const selectBankId = db.prepare('SELECT id FROM banks WHERE slug = ?');
   const selectExisting = db.prepare('SELECT normalized FROM words WHERE bank_id = ?');
+  const countWords = db.prepare('SELECT COUNT(*) AS c FROM words WHERE bank_id = ?');
   const insertWord = db.prepare(`
     INSERT INTO words (
       bank_id, rank, headword, normalized, phonetic_us, phonetic_uk,
@@ -309,22 +464,72 @@ export function importWordbooks(db: DB): ImportResult {
       memory_note, audio_us_param, audio_uk_param, created_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
+  const upsertCatalog = db.prepare(`
+    INSERT INTO wordbook_catalog (
+      slug, title, description, source_book_id, sort_order, version, zip_url, sha256,
+      file_size, word_count, status, bank_id, last_error, downloaded_at,
+      manifest_fetched_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ready', ?, NULL, ?, ?, ?)
+    ON CONFLICT(slug) DO UPDATE SET
+      title = excluded.title,
+      description = excluded.description,
+      source_book_id = excluded.source_book_id,
+      sort_order = excluded.sort_order,
+      version = excluded.version,
+      zip_url = excluded.zip_url,
+      sha256 = excluded.sha256,
+      file_size = excluded.file_size,
+      word_count = excluded.word_count,
+      status = 'ready',
+      bank_id = excluded.bank_id,
+      last_error = NULL,
+      downloaded_at = CASE
+        WHEN wordbook_catalog.status = 'ready'
+         AND wordbook_catalog.bank_id = excluded.bank_id
+         AND wordbook_catalog.version = excluded.version
+         AND wordbook_catalog.sha256 = excluded.sha256
+         AND wordbook_catalog.file_size = excluded.file_size
+         AND wordbook_catalog.downloaded_at IS NOT NULL
+        THEN wordbook_catalog.downloaded_at
+        ELSE excluded.downloaded_at
+      END,
+      manifest_fetched_at = excluded.manifest_fetched_at,
+      updated_at = excluded.updated_at
+  `);
 
   const perBank: ImportResult['perBank'] = [];
   let totalInserted = 0;
   let banksProcessed = 0;
 
   const run = db.transaction(() => {
-    for (const book of manifest) {
-      const zipPath = path.join(config.sourceBooksDir, book.file);
+    for (const book of orderedBooks) {
+      const existingBank = selectAnyBank.get(book.slug) as
+        | { id: number; kind: string }
+        | undefined;
+      if (existingBank && existingBank.kind === 'custom') {
+        throw new Error(
+          `Cannot import official wordbook "${book.slug}": a custom bank already uses this slug`,
+        );
+      }
+
+      const zipPath = resolveLocalZipPath(book);
+      const actualSha256 = computeFileSha256(zipPath);
+      const actualFileSize = fs.statSync(zipPath).size;
+      if (actualSha256 !== book.sha256 || actualFileSize !== book.fileSize) {
+        throw new Error(
+          `Wordbook zip integrity check failed for ${book.slug} (${zipPath}): expected sha256=${book.sha256}, fileSize=${book.fileSize}; got sha256=${actualSha256}, fileSize=${actualFileSize}. 请检查 manifest 与 data/source-books 下的 zip 是否一致。`,
+        );
+      }
+
       const { words, skipped: parseSkipped } = readWordbookZip(zipPath);
 
       upsertBank.run(
         book.slug,
         book.title,
-        book.description ?? '',
-        book.sourceBookId ?? null,
-        book.sortOrder ?? 0,
+        book.description,
+        book.sourceBookId,
+        book.sortOrder,
+        book.version,
         now,
       );
       const bankRow = selectBankId.get(book.slug) as { id: number } | undefined;
@@ -364,6 +569,29 @@ export function importWordbooks(db: DB): ImportResult {
         );
         inserted += 1;
       }
+
+      const wordCount = (countWords.get(bankId) as { c: number }).c;
+      if (wordCount !== book.wordCount) {
+        console.warn(
+          `[wordbooks] ${book.slug}: manifest wordCount=${book.wordCount} but bank has ${wordCount} words`,
+        );
+      }
+      upsertCatalog.run(
+        book.slug,
+        book.title,
+        book.description,
+        book.sourceBookId,
+        book.sortOrder,
+        book.version,
+        book.zipUrl,
+        book.sha256,
+        book.fileSize,
+        wordCount,
+        bankId,
+        now,
+        now,
+        now,
+      );
 
       perBank.push({ slug: book.slug, inserted, skipped });
       totalInserted += inserted;

@@ -28,6 +28,14 @@ export const config = {
   webDistDir: path.join(ROOT_DIR, 'apps/web/dist'),
   sourceBooksDir: path.join(ROOT_DIR, 'data/source-books'),
   audioCacheDir: path.join(ROOT_DIR, 'data/cache/audio'),
+  wordbookManifestUrl: env(
+    'WORD_BOOK_MANIFEST_URL',
+    'https://raw.githubusercontent.com/YangZiyueZY/EasyEnglishLearning/main/data/source-books/manifest.json',
+  ),
+  wordbookRawBase: env('WORD_BOOK_RAW_BASE', ''),
+  wordbookCacheDir: path.join(ROOT_DIR, 'data/cache/wordbooks'),
+  wordbookManifestTtlMs: Number(env('WORD_BOOK_MANIFEST_TTL_MS', '600000')),
+  wordbookDownloadTimeoutMs: Number(env('WORD_BOOK_DOWNLOAD_TIMEOUT_MS', '30000')),
   isTest: process.env.NODE_ENV === 'test',
 };
 

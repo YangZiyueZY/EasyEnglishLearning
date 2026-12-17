@@ -1,16 +1,15 @@
 import type { DB } from '../db/client.ts';
-import { appError } from '../lib/errors.ts';
 import type { ActiveSessionRef, HomeData, HomeStats } from '../lib/api-types.ts';
 import type { SessionKind, SessionPhase, UserRow, WordStatus } from '../lib/rows.ts';
 import { todayFor } from '../lib/time.ts';
 import { expireStaleAntiSessions, getAntiToday } from './anti.ts';
-import { getBank } from './users.ts';
+import { getAccessibleBankApi } from './users.ts';
 
 export function getHomeData(db: DB, user: UserRow, bankId: number, now: Date): HomeData {
   const today = todayFor(user.timezone, now);
   const nowIso = now.toISOString();
-  const bank = getBank(db, bankId);
-  if (!bank) throw appError(404, 'NOT_FOUND', '词库不存在');
+  // Access control: official banks are shared, custom banks only for their owner.
+  const bank = getAccessibleBankApi(db, user.id, bankId);
 
   expireStaleAntiSessions(db, user.id, bankId, today, nowIso);
 

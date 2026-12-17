@@ -10,7 +10,14 @@ export interface Settings {
   accent: Accent;
   theme: Theme;
 }
-export interface Bank { id: number; slug: string; title: string; description: string; wordCount: number; }
+export type BankKind = 'official' | 'custom';
+export interface Bank {
+  id: number; slug: string; title: string; description: string; wordCount: number;
+  /** 词库类型；旧接口未返回时按 official 处理。 */
+  kind?: BankKind;
+  ownerUserId?: number | null;
+  version?: string | null;
+}
 export interface Bootstrap { user: User; settings: Settings; banks: Bank[]; }
 
 export interface Word {
@@ -98,3 +105,76 @@ export interface AnswerResponse {
 }
 export interface CreateSessionResponse { sessionId: number; created: boolean; }
 export interface DailyReportResponse { report: SessionReport; }
+
+/* ---------- 词库中心 / 自建词库 ---------- */
+export type WordbookCatalogStatus = 'idle' | 'downloading' | 'ready' | 'failed';
+export type WordbookManifestSource = 'remote' | 'cache' | 'local' | 'none';
+export interface WordbookManifestInfo {
+  source: WordbookManifestSource;
+  fetchedAt: string | null;
+  stale: boolean;
+  error?: string | null;
+}
+export interface WordbookCatalogItem {
+  slug: string;
+  title: string;
+  description: string;
+  sourceBookId: string | null;
+  sortOrder: number;
+  version: string | null;
+  zipUrl: string;
+  sha256: string | null;
+  fileSize: number | null;
+  wordCount: number;
+  status: WordbookCatalogStatus;
+  bankId: number | null;
+  downloadedAt: string | null;
+  lastError: string | null;
+  updateAvailable: boolean;
+  bankWordCount: number | null;
+}
+export interface WordbookListResponse {
+  manifest: WordbookManifestInfo;
+  catalog: WordbookCatalogItem[];
+  customBanks: Bank[];
+}
+export interface SelectCatalogResponse { bank: Bank; catalog: WordbookCatalogItem; }
+
+export type EnrichmentStatus = 'pending' | 'done' | 'failed';
+export interface CustomWord {
+  id: number;
+  headword: string;
+  normalized: string;
+  phoneticUs: string | null;
+  phoneticUk: string | null;
+  meaningZh: string | null;
+  pos: string | null;
+  enrichmentStatus: EnrichmentStatus;
+  createdAt: string;
+}
+export interface CustomBankDetail {
+  bank: Bank;
+  words: CustomWord[];
+  total: number;
+  filteredTotal: number;
+  pendingEnrichment: number;
+}
+export interface CustomBankInput { title: string; description?: string; }
+export interface CustomBankPatch { title?: string; description?: string; }
+export interface CustomWordPatch { headword?: string; meaningZh?: string; phoneticUs?: string; phoneticUk?: string; pos?: string; }
+export type CustomWordInput =
+  | string
+  | { headword: string; meaningZh?: string; phoneticUs?: string; phoneticUk?: string; pos?: string; definitions?: unknown; examples?: unknown };
+export interface InvalidWord { value: string; reason: string; }
+export interface AddCustomWordsResult {
+  added: number;
+  skipped: number;
+  invalid: InvalidWord[];
+  pendingEnrichment: number;
+}
+export interface ImportCustomBankResult extends AddCustomWordsResult { total: number; }
+export interface DeleteCustomBankResult { ok: true; currentBankId: number | null; }
+export interface BatchDeleteWordsResult { deleted: number; }
+export interface EnrichCustomBankResult { queued: number; }
+export type CustomBankImportFormat = 'json' | 'csv' | 'text';
+export type CustomBankExportFormat = 'json' | 'csv';
