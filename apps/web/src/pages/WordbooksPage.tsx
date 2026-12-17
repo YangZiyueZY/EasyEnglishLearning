@@ -50,7 +50,8 @@ export function WordbooksPage() {
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [busyBankId, setBusyBankId] = useState<number | null>(null);
   const [officialQuery, setOfficialQuery] = useState('');
-  const [officialScope, setOfficialScope] = useState<'all' | 'ready' | 'idle'>('all');
+  // 词库中心默认展示已下载词库；未下载/全部可手动切换。
+  const [officialScope, setOfficialScope] = useState<'all' | 'ready' | 'idle'>('ready');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createTitle, setCreateTitle] = useState('');
@@ -277,9 +278,15 @@ export function WordbooksPage() {
               </div>
             ) : filteredOfficial.length === 0 ? (
               <div className="wb-empty">
-                <Glyph name="search" size={22} />
-                <strong>没有匹配的官方词库</strong>
-                <p>换一个关键词，或切换到「全部 / 已下载 / 未下载」查看其他词库。</p>
+                <Glyph name={officialKeyword ? 'search' : 'library'} size={22} />
+                <strong>{officialKeyword ? '没有匹配的官方词库' : officialScope === 'ready' ? '还没有已下载的官方词库' : officialScope === 'idle' ? '所有官方词库都已下载' : '清单里还没有官方词库'}</strong>
+                <p>
+                  {officialKeyword
+                    ? '换一个关键词，或切换到「全部 / 已下载 / 未下载」查看其他词库。'
+                    : officialScope === 'ready'
+                      ? '切换到「未下载」或「全部」，选择需要的词库点击「下载并使用」，下载后会出现在这里。'
+                      : '切换到「全部」或其他筛选条件查看词库。'}
+                </p>
               </div>
             ) : (
               <div className="wb-books">

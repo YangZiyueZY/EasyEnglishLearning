@@ -105,6 +105,7 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 - 失败处理：下载/校验/导入失败会保留旧版本与当前词库，词库状态标记 `failed` 并显示原因，可重试；同 slug 并发下载合并；版本更新标记 `updateAvailable`，显式更新时保留 word id 与学习进度，源中删除的词不自动删除。
 - 网络说明：部分网络会重置 Node 到 GitHub raw 的 TLS 连接；此时服务端自动回退系统 `curl`（再回退本地 `data/source-books` 种子 zip）。生产环境请确保 `curl` 可用；也可用 `WORD_BOOK_MANIFEST_URL` / `WORD_BOOK_RAW_BASE` 指向可达镜像。
 - 服务端接口：`GET /api/wordbooks`、`POST /api/wordbooks/refresh`、`POST /api/wordbooks/catalog/:slug/select`。
+- 词库中心默认展示**已下载**的官方词库（如 3 / 81 本）；可切换到「未下载」或「全部」查看并下载其他词书，也支持按标题/简介搜索。
 
 ### 自建词库
 
