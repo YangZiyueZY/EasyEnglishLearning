@@ -14,6 +14,8 @@ function chunk<T>(arr: T[], size: number): T[][] {
 
 const SHEET_WIDTH = 793.7;   // 210mm @ 96dpi
 const SHEET_HEIGHT = 1122.52; // 297mm @ 96dpi
+const WORDS_PER_GROUP = 5;
+const GROUPS_PER_PAGE = 24; // 3 groups per row x 8 rows
 
 function PrintSheet({ bankTitle, date, includeIpa, groups, page, pageCount }: {
   bankTitle: string; date: string; includeIpa: boolean; groups: PrintWord[][]; page: number; pageCount: number;
@@ -33,14 +35,9 @@ function PrintSheet({ bankTitle, date, includeIpa, groups, page, pageCount }: {
       </header>
       <div className="print-groups">
         {groups.map((group, gi) => {
-          const groupNo = page * 5 + gi + 1;
           return (
-            <section key={gi} className="print-group">
-              <header className="print-group__head">
-                <span>GROUP {String(groupNo).padStart(2, '0')}</span>
-                <span>{String(group.length).padStart(2, '0')} WORDS</span>
-              </header>
-              {Array.from({ length: 5 }, (_, ri) => {
+            <section key={gi} className="print-group" aria-label={'第 ' + (page * GROUPS_PER_PAGE + gi + 1) + ' 组'}>
+              {Array.from({ length: WORDS_PER_GROUP }, (_, ri) => {
                 const w = group[ri];
                 const ipa = w ? (w.phoneticUs || w.phoneticUk) : null;
                 return (
@@ -117,8 +114,8 @@ export function PrintPage() {
   }, [date, includeIpa, setParams]);
 
   const words = data?.words ?? [];
-  const groups = useMemo(() => chunk(words, 5), [words]);
-  const pages = useMemo(() => chunk(groups, 5), [groups]);
+  const groups = useMemo(() => chunk(words, WORDS_PER_GROUP), [words]);
+  const pages = useMemo(() => chunk(groups, GROUPS_PER_PAGE), [groups]);
 
   useEffect(() => {
     const el = previewRef.current;
@@ -167,7 +164,7 @@ export function PrintPage() {
         <div>
           <div className="eyebrow">// PRINT & EXPORT</div>
           <h1 className="page-heading__title">打印单词</h1>
-          <p className="page-heading__desc">按首次听音日归档的正在学习词。A4 纵向，每页 5 组 × 每组 5 词，左英文右中文；可直接下载 PDF，也可用浏览器打印。</p>
+          <p className="page-heading__desc">按首次听音日归档的正在学习词。A4 纵向，每行 3 组 × 每组 5 词，左英文右中文；每页最多 24 组 / 120 词。可直接下载 PDF，也可用浏览器打印。</p>
         </div>
         <button type="button" className="btn btn--ghost" onClick={() => navigate('/profile')}><Glyph name="arrow-left" size={16} /> 返回个人主页</button>
       </header>

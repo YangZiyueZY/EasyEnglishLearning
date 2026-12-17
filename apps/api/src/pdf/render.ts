@@ -19,9 +19,15 @@ export interface DailyPdfInput {
 
 export type PdfWord = DailyPdfInput['words'][number];
 
-/** A4 daily sheet grid: 5 groups per page, 5 words per group = 25 words/page. */
+/**
+ * A4 daily sheet grid (mirrors the reference print layout):
+ * 3 group tables per row, 5 word rows per group, up to 8 group rows per page.
+ * 3 * 8 * 5 = 120 words/page.
+ */
 export const WORDS_PER_GROUP = 5;
-export const GROUPS_PER_PAGE = 5;
+export const GROUPS_PER_ROW = 3;
+export const GROUP_ROWS_PER_PAGE = 8;
+export const GROUPS_PER_PAGE = GROUPS_PER_ROW * GROUP_ROWS_PER_PAGE;
 export const WORDS_PER_PAGE = WORDS_PER_GROUP * GROUPS_PER_PAGE;
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -83,8 +89,9 @@ export function formatIpa(
 }
 
 /**
- * Split words into pages of 5 groups x 5 words, preserving input order.
- * The last page may contain fewer groups/words; missing slots stay blank.
+ * Split words into pages of up to 24 groups x 5 words (3 groups per row, 8 rows),
+ * preserving input order. The last page may contain fewer groups/words; missing
+ * slots stay blank.
  */
 export function paginateWords(words: PdfWord[]): PdfWord[][][] {
   const pages: PdfWord[][][] = [];
@@ -115,10 +122,17 @@ function renderRow(word: PdfWord, includeIpa: boolean): string {
   ].join('');
 }
 
-function renderGroup(words: PdfWord[], groupIndex: number, includeIpa: boolean): string {
-  const rows = words.map((word) => renderRow(word, includeIpa)).join('');
-  const label = String(groupIndex + 1).padStart(2, '0');
-  return `<section class="group"><div class="group-no">${label}</div><div class="rows">${rows}</div></section>`;
+function renderBlankRow(): string {
+  return '<div class="row row--blank"><div class="en"></div><div class="zh"></div></div>';
+}
+
+function renderGroup(words: PdfWord[], includeIpa: boolean): string {
+  // Every table keeps five fixed rows; the last group may contain blank rows.
+  const rows = Array.from({ length: WORDS_PER_GROUP }, (_unused, index) => {
+    const word = words[index];
+    return word ? renderRow(word, includeIpa) : renderBlankRow();
+  }).join('');
+  return `<section class="group">${rows}</section>`;
 }
 
 function renderPage(
@@ -131,7 +145,7 @@ function renderPage(
   const date = escapeHtml(clean(input.date));
   const pageLabel = `第 ${pageIndex + 1} / ${pageTotal} 页`;
   const groupHtml = groups
-    .map((group, groupIndex) => renderGroup(group, groupIndex, input.includeIpa))
+    .map((group) => renderGroup(group, input.includeIpa))
     .join('\n');
   return [
     '<section class="page">',
@@ -222,58 +236,53 @@ const BASE_CSS = `
   .groups {
     flex: 1 1 auto;
     min-height: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2.4mm;
-    padding: 2.6mm 0 2.2mm 0;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: 29.6mm;
+    gap: 2mm 2.4mm;
+    align-content: start;
+    padding: 2.4mm 0 1.8mm 0;
     overflow: hidden;
   }
   .group {
-    flex: 0 0 auto;
-    height: 48mm;
-    display: grid;
-    grid-template-columns: 7mm 1fr;
+    height: 100%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
     border: 0.5pt solid #000000;
     background: #ffffff;
     overflow: hidden;
     break-inside: avoid;
     page-break-inside: avoid;
   }
-  .group-no {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-right: 0.5pt solid #000000;
-    font-family: 'Saira', 'DejaVu Sans', sans-serif;
-    font-size: 7pt;
-    font-weight: 600;
-    letter-spacing: 0.06em;
-  }
-  .rows {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    min-width: 0;
-    min-height: 0;
-  }
   .row {
     flex: 1 1 0;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
-    column-gap: 2.2mm;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
     align-items: center;
-    padding: 0 2.4mm;
+    padding: 0;
     border-bottom: 0.35pt solid #000000;
     overflow: hidden;
   }
   .row:last-child { border-bottom: none; }
-  .en { min-width: 0; overflow: hidden; }
+  .en {
+    min-width: 0;
+    height: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    align-content: center;
+    column-gap: 0.8mm;
+    padding: 0.3mm 1.2mm;
+    border-right: 0.35pt solid #000000;
+    overflow: hidden;
+  }
   .hw {
     font-family: 'Saira', 'DejaVu Sans', 'Noto Sans', sans-serif;
-    font-size: 12pt;
+    font-size: 8.6pt;
     font-weight: 600;
-    line-height: 1.1;
+    line-height: 1.12;
     letter-spacing: 0.01em;
     white-space: nowrap;
     overflow: hidden;
@@ -281,18 +290,20 @@ const BASE_CSS = `
   }
   .ipa {
     font-family: 'DejaVu Sans', 'Noto Sans', 'Noto Sans CJK SC', sans-serif;
-    font-size: 7.5pt;
-    line-height: 1.25;
-    margin-top: 0.5mm;
+    font-size: 5.7pt;
+    line-height: 1.15;
+    margin-top: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    max-width: 100%;
   }
   .zh {
     font-family: 'Noto Sans CJK SC', 'Noto Sans', 'DejaVu Sans', sans-serif;
-    font-size: 9.2pt;
-    line-height: 1.3;
+    font-size: 7.2pt;
+    line-height: 1.18;
     min-width: 0;
+    padding: 0.3mm 1.2mm;
     overflow: hidden;
     overflow-wrap: anywhere;
     word-break: break-word;
@@ -303,10 +314,12 @@ const BASE_CSS = `
   }
   .zh .pos {
     font-family: 'Saira', 'DejaVu Sans', 'Noto Sans CJK SC', sans-serif;
-    font-size: 7.6pt;
+    font-size: 6.4pt;
     font-weight: 600;
     letter-spacing: 0.01em;
   }
+  .row--blank .en,
+  .row--blank .zh { visibility: hidden; }
   .page-footer {
     flex: 0 0 auto;
     display: flex;
@@ -329,7 +342,7 @@ const BASE_CSS = `
 
 /**
  * Build the complete self-contained HTML document for the daily printable
- * sheet (A4 portrait, 5 groups x 5 words per page). Exported for tests.
+ * sheet (A4 portrait, 3 group tables per row x 8 rows; 24 groups x 5 words). Exported for tests.
  */
 export function buildDailyPdfHtml(input: DailyPdfInput): string {
   const words = Array.isArray(input.words) ? input.words : [];

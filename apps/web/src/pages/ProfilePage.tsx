@@ -195,10 +195,10 @@ export function ProfilePage() {
         <aside className="profile-side">
           <section className="panel print-card" aria-labelledby="print-title">
             <header className="panel__head"><div><div className="eyebrow">// PRINT WORDS</div><h2 id="print-title" className="panel__title">打印当天学过的单词</h2></div></header>
-            <p>把同一天首次听音的全部单词排成 A4 纸：左边英文，右边中文，5 个词一组，每页 5 组。可选择是否带音标，导出为 PDF 或直接打印。</p>
+            <p>把同一天首次听音的全部单词排成 A4 纸：左边英文，右边中文，5 个词一组；每行 3 组，每页最多 8 行（24 组 / 120 词）。可选择是否带音标，导出为 PDF 或直接打印。</p>
             <ul className="print-card__spec">
               <li><span className="eyebrow">PAPER</span> A4 · 纵向</li>
-              <li><span className="eyebrow">LAYOUT</span> 每页 5 组 × 5 词</li>
+              <li><span className="eyebrow">LAYOUT</span> 每行 3 组 × 每组 5 词（最多 120 词/页）</li>
               <li><span className="eyebrow">OPTION</span> 显示 / 隐藏音标</li>
             </ul>
             <button type="button" className="btn btn--primary btn--block" onClick={() => navigate('/print?date=' + home.today + '&ipa=1')}>

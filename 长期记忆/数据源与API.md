@@ -202,7 +202,7 @@ POST /api/sessions/:id/complete → { report: SessionReport }
 ### GET /api/print/pdf?bankId=&date=&ipa=1|0 → PDF 二进制
 - 成功：Content-Type application/pdf，Content-Disposition attachment; filename="words-YYYY-MM-DD.pdf"。
 - 无词 409 NO_WORDS_TO_PRINT；Chromium 不可用或渲染失败 503 PDF_UNAVAILABLE（前端降级为打印预览 + 浏览器打印）。
-- 页面：A4 纵向；每页 5 组 × 5 词 = 25 词；左英右中；可选音标；组不拆页；纯黑白/墨线；页脚页码。字体嵌入：英文 Saira 或 Noto Sans，中文 Noto Sans CJK SC，音标 Noto Sans/DejaVu Sans（覆盖 IPA）。
+- 页面：A4 纵向；每行 3 组、每组 5 行双列表格（英文 | 中文），每页最多 8 行 = 24 组 = 120 词；可选音标内联英文；组不拆页；纯黑白/墨线；页眉词库/日期/页码 + 页脚页码。字体嵌入：英文 Saira 或 Noto Sans，中文 Noto Sans CJK SC，音标 Noto Sans/DejaVu Sans（覆盖 IPA）。
 
 ## 7. 服务接口（后端调用 / 数据模块实现）
 
