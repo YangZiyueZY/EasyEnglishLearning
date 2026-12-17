@@ -240,3 +240,17 @@
   .wb-spinner, .wb-listbar__loading, .wb-status--downloading::before { animation: none !important; }
   .wb-word { transition: none !important; }
 }
+
+/* ---------- official catalog search ---------- */
+.wb-filterbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; margin: 0 0 12px; }
+.wb-filterbar .wb-search { flex: 1 1 260px; }
+.wb-scope { flex: 0 0 auto; }
+.wb-scope button { min-height: 40px; padding: 0 12px; font-family: var(--font-ui); font-size: 12px; font-weight: 700; }
+.wb-filter-count { font-family: var(--font-ui); font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+@media (max-width: 520px) {
+  .wb-filterbar .wb-search { flex-basis: 100%; }
+  .wb-scope { flex: 1 1 auto; }
+  .wb-scope button { flex: 1 1 0; }
+  .wb-filter-count { flex-basis: 100%; }
+}
+

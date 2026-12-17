@@ -24,6 +24,8 @@ export interface ManifestBook {
   sha256: string;
   fileSize: number;
   wordCount: number;
+  /** If any manifest entry sets preload, local db:seed imports only preload=true books. */
+  preload?: boolean;
 }
 
 /** Parsed data/source-books/manifest.json (schema version 2). */
@@ -139,6 +141,13 @@ export function parseManifest(input: unknown): WordbookManifestV2 {
     if (wordCount === null) {
       throw new ManifestValidationError(`${where}.wordCount 必须是非负整数 (${slug})`);
     }
+    let preload: boolean | undefined;
+    if (item.preload !== undefined) {
+      if (typeof item.preload !== 'boolean') {
+        throw new ManifestValidationError(`${where}.preload 必须是布尔值 (${slug})`);
+      }
+      preload = item.preload;
+    }
 
     books.push({
       slug,
@@ -151,6 +160,7 @@ export function parseManifest(input: unknown): WordbookManifestV2 {
       sha256: sha256.toLowerCase(),
       fileSize,
       wordCount,
+      ...(preload === undefined ? {} : { preload }),
     });
   });
 
@@ -436,10 +446,17 @@ export function readWordbookZip(zipPath: string): { words: MappedWord[]; skipped
 export function importWordbooks(db: DB): ImportResult {
   const manifest = readManifest();
   const now = new Date().toISOString();
-  const orderedBooks = manifest.books
+  const sortedBooks = manifest.books
     .map((book, index) => ({ book, index }))
     .sort((a, b) => a.book.sortOrder - b.book.sortOrder || a.index - b.index)
     .map((item) => item.book);
+  // An expanded catalog may list many downloadable books while only a small
+  // preloaded set is seeded locally. If any entry declares preload, seed only
+  // those; manifests without the flag keep the old "import all" behaviour.
+  const hasPreloadFlag = sortedBooks.some((book) => book.preload !== undefined);
+  const orderedBooks = hasPreloadFlag
+    ? sortedBooks.filter((book) => book.preload === true)
+    : sortedBooks;
 
   const selectAnyBank = db.prepare('SELECT id, kind FROM banks WHERE slug = ?');
   const upsertBank = db.prepare(`

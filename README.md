@@ -6,7 +6,7 @@
 
 - 静态前端：React 19 + TypeScript + Vite（可独立部署到任意静态托管）
 - 动态后端：Node.js + Fastify + SQLite（better-sqlite3）
-- 词库：官方词库中心（服务端按需从 GitHub main 拉取 manifest v2 与 zip、校验、缓存）+ 自建词库（文本 / 图片识词 / 导入导出 / 释义补全）
+- 词库：官方目录共 81 本来自 kajweb/dict 的词书（初始预置 3 本，其余 78 本列在词库中心，点击后由服务端下载到服务器并缓存）；支持自建词库（文本 / 图片识词 / 导入导出 / 释义补全）
 - AI 识图（可选，仅本地）：OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通义千问 / DashScope、智谱 GLM、自定义 OpenAI 兼容接口；API Key 与图片不经过本项目服务端
 - 发音/释义：爱词霸、百度、有道，设置中可选，自动回退本地词库 / 浏览器 TTS
 - PDF：A4 5 组 × 5 词，左英右中，可选音标；直接下载；不可用时回退浏览器打印
@@ -15,11 +15,11 @@
 
 环境要求：Node ≥ 22、pnpm 12、Linux/macOS；PDF 直出需要 Chromium（默认 `/usr/bin/chromium`，可用 `CHROMIUM_PATH` 覆盖）。
 
-本仓库 `main` 分支已随附三本词库 zip（来源与授权说明见 [data/source-books/README.md](data/source-books/README.md)）；克隆后可直接导入：
+本仓库 `main` 分支已随附完整官方词库 zip（81 本，来源与授权说明见 [data/source-books/README.md](data/source-books/README.md)）。`db:seed` 只导入带 `preload: true` 的 3 本预置词库；其余 78 本在应用「词库中心」列出，用户点击后由服务端下载到服务器：
 
 ```bash
 pnpm install
-pnpm db:seed       # 建表 + 导入三本词库（幂等，约 10 秒）
+pnpm db:seed       # 建表 + 导入 3 本预置词库（幂等，约 10 秒）；其余 78 本在词库中心点击下载
 pnpm dev           # API: 3101 + Web: 5173（Vite 代理 /api）
 ```
 
@@ -98,7 +98,8 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 
 ### 官方词库按需下载
 
-- manifest v2 位于 [data/source-books/manifest.json](data/source-books/manifest.json)，三本 zip 同目录随 `main` 分发；默认从 `https://raw.githubusercontent.com/YangZiyueZY/EasyEnglishLearning/main/data/source-books/manifest.json` 拉取（`WORD_BOOK_MANIFEST_URL` 可覆盖，`WORD_BOOK_RAW_BASE` 可指向镜像）。
+- manifest v2 位于 [data/source-books/manifest.json](data/source-books/manifest.json)，**81 本**词库 zip 同目录随 `main` 分发；默认从 `https://raw.githubusercontent.com/YangZiyueZY/EasyEnglishLearning/main/data/source-books/manifest.json` 拉取（`WORD_BOOK_MANIFEST_URL` 可覆盖，`WORD_BOOK_RAW_BASE` 可指向镜像）。
+- 本地 `db:seed` 只预置带 `preload: true` 的 3 本（高考、高中正序、新东方高中）；其余 78 本 manifest 中 `preload: false`，服务端启动/刷新清单后会出现在官方目录列表，状态为「未下载」，用户点击「下载并使用」时下载到服务器并导入，之后状态变为「已下载」。
 - 用户在“词库中心”选择官方词库时，服务端下载 zip → 校验 `fileSize` / `SHA-256` / zip / JSONL → 事务导入 `banks` / `words` → 写入缓存 → 设为当前词库；下载一次后所有用户共享词表，学习进度各自独立。
 - 缓存：zip 在 `data/cache/wordbooks/<slug>/<version>/`，清单与状态在 SQLite `wordbook_catalog` / `app_meta`；已下载词库在 GitHub 不可达时仍可用（缓存清单 + 旧数据）；首次下载需要网络。
 - 失败处理：下载/校验/导入失败会保留旧版本与当前词库，词库状态标记 `failed` 并显示原因，可重试；同 slug 并发下载合并；版本更新标记 `updateAvailable`，显式更新时保留 word id 与学习进度，源中删除的词不自动删除。
@@ -132,7 +133,7 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 
 来源：<https://github.com/kajweb/dict>（用户指定）。两本 3668 词的书各有 3 个重复词（may / march / miss 的不同大小写形式），按 normalized 去重后实际入库 3665。仓库未附 LICENSE，README 说明数据抓自有道背单词。
 
-> 三本词库 zip 已随本仓库 `main` 分发（维护者已确认有权公开分发）；词库数据不纳入 AGPL，权利归原方。详见 [data/source-books/README.md](data/source-books/README.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+> 以上 3 本为初始预置词库；完整官方目录包含来自 <https://github.com/kajweb/dict> 的 81 本词书（见 `data/source-books/manifest.json`）。所有 zip 已随本仓库 `main` 分发（维护者已确认有权公开分发）；词库数据不纳入 AGPL，权利归原方。详见 [data/source-books/README.md](data/source-books/README.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 数据源
 
@@ -147,7 +148,7 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 apps/web       React 静态前端
 apps/api       Fastify + SQLite 动态后端
 packages/shared  纯领域算法（21 天排期、120 抽样、日期、词表解析）与测试
-data/source-books  三本词书 zip + manifest（v2）
+data/source-books  81 本词书 zip + manifest（v2，preload 标记 3 本预置）
 data/cache/wordbooks  服务端按需下载的词库缓存（gitignored）
 e2e            Playwright 端到端测试
 长期记忆/       项目记忆与交接文档（先读这里）

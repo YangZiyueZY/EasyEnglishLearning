@@ -29,7 +29,7 @@
 
 - 词库中心、自建词库与本地 AI 识图已实现并完成本地验收；证据见 [开发进度](./开发进度.md)。
 - 测试：shared 56、web 63、API 141（Chromium PDF 测试在高负载下偶发，单独重跑通过）、Playwright 3 条 e2e 通过；typecheck/build 通过。
-- 官方词库：manifest v2 + 三本 zip 已随 main 分发；服务端按用户选择从 GitHub raw 下载/校验/缓存；旧三本词库用户数据保留。
+- 官方词库：manifest v2 共 81 本（来自 kajweb/dict），全部 zip 已随 main 分发；3 本 preload 词库预置，其余 78 本在官方目录列出、点击后由服务端从 GitHub raw 下载/校验/缓存；旧三本词库用户数据保留。
 - 自建词库：服务端账号下，完整 CRUD、文本/图片加词、导入导出、释义异步补全；AI 配置/Key/图片只存在浏览器。
 - 开源：AGPL-3.0-only；公开仓库 https://github.com/YangZiyueZY/EasyEnglishLearning 。第三方词库 zip 随仓库分发但不纳入 AGPL（维护者已确认有权公开分发）。
 - 局域网：`pnpm start:lan` 绑定 0.0.0.0:3101；其他设备通过 http://<本机局域网 IP>:3101 访问（用 hostname -I 查看）。
@@ -39,7 +39,7 @@
 
 ```bash
 pnpm install
-pnpm db:seed          # 建表并导入三本高中词库（幂等）
+pnpm db:seed          # 建表并导入 3 本 preload 词库（幂等）；其余 78 本在词库中心点击下载
 pnpm dev              # API 3101 + Web 5173（Vite 代理 /api）
 # 打开 http://localhost:5173 ，注册第一个账号即可使用
 # 生产：pnpm build && pnpm start（默认 http://127.0.0.1:3101 ，API 托管 web/dist）
@@ -49,8 +49,12 @@ pnpm dev              # API 3101 + Web 5173（Vite 代理 /api）
 
 ## 当前词库（用户指定）
 
+官方目录共 **81 本**（manifest v2），其中初始预置 3 本（`preload: true`）：
+
 - 高考必备词汇（图片记忆）— 3,665 词（源 3,668，按 normalized 去重 3 个）
 - 高中英语词汇（正序版）— 3,665 词（同上）
 - 新东方高中词汇 — 2,340 词
+
+其余 78 本（四级/六级/考研/专四/专八/雅思/托福/GRE/GMAT/SAT/BEC、小学/初中/高中各版本等）在词库中心列出，点击「下载并使用」后由服务端下载入库并缓存。
 
 来源、授权与 manifest v2 见 [词库与发音配置](./词库与发音配置.md)、[data/source-books/README.md](../data/source-books/README.md)。

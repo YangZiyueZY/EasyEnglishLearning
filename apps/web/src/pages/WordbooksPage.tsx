@@ -49,6 +49,8 @@ export function WordbooksPage() {
   const [busySlug, setBusySlug] = useState<string | null>(null);
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [busyBankId, setBusyBankId] = useState<number | null>(null);
+  const [officialQuery, setOfficialQuery] = useState('');
+  const [officialScope, setOfficialScope] = useState<'all' | 'ready' | 'idle'>('all');
 
   const [createOpen, setCreateOpen] = useState(false);
   const [createTitle, setCreateTitle] = useState('');
@@ -169,6 +171,15 @@ export function WordbooksPage() {
   }
 
   const officialCount = data?.catalog.length ?? 0;
+  const officialCatalog = data?.catalog ?? [];
+  const officialKeyword = officialQuery.trim().toLowerCase();
+  const filteredOfficial = officialCatalog.filter((item) => {
+    const ready = item.status === 'ready' && item.bankId !== null;
+    if (officialScope === 'ready' && !ready) return false;
+    if (officialScope === 'idle' && ready) return false;
+    if (!officialKeyword) return true;
+    return `${item.title} ${item.description} ${item.slug} ${item.sourceBookId ?? ''}`.toLowerCase().includes(officialKeyword);
+  });
   const customCount = data?.customBanks.length ?? 0;
   const manifest = data?.manifest;
 
@@ -236,15 +247,43 @@ export function WordbooksPage() {
               )}
             </div>
 
+            {data.catalog.length > 0 && (
+              <div className="wb-filterbar">
+                <label className="wb-search">
+                  <Glyph name="search" size={17} />
+                  <input
+                    className="input"
+                    type="search"
+                    value={officialQuery}
+                    onChange={(e) => setOfficialQuery(e.target.value)}
+                    placeholder="搜索官方词库：四级、雅思、人教版…"
+                    aria-label="搜索官方词库"
+                  />
+                </label>
+                <div className="segmented wb-scope" role="group" aria-label="按下载状态筛选官方词库">
+                  <button type="button" className={officialScope === 'all' ? 'is-active' : ''} onClick={() => setOfficialScope('all')}>全部</button>
+                  <button type="button" className={officialScope === 'ready' ? 'is-active' : ''} onClick={() => setOfficialScope('ready')}>已下载</button>
+                  <button type="button" className={officialScope === 'idle' ? 'is-active' : ''} onClick={() => setOfficialScope('idle')}>未下载</button>
+                </div>
+                <span className="wb-filter-count" role="status">显示 {filteredOfficial.length} / {data.catalog.length} 本</span>
+              </div>
+            )}
+
             {data.catalog.length === 0 ? (
               <div className="wb-empty">
                 <Glyph name="library" size={22} />
                 <strong>清单里还没有官方词库</strong>
                 <p>请稍后点击「刷新词库」重试；如果仍然为空，请检查服务端词库清单配置。</p>
               </div>
+            ) : filteredOfficial.length === 0 ? (
+              <div className="wb-empty">
+                <Glyph name="search" size={22} />
+                <strong>没有匹配的官方词库</strong>
+                <p>换一个关键词，或切换到「全部 / 已下载 / 未下载」查看其他词库。</p>
+              </div>
             ) : (
               <div className="wb-books">
-                {data.catalog.map((item) => {
+                {filteredOfficial.map((item) => {
                   const isCurrent = item.bankId !== null && currentBankId === item.bankId;
                   const busy = busySlug === item.slug;
                   const ready = item.status === 'ready' && item.bankId !== null;

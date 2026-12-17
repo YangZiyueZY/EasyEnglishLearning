@@ -254,3 +254,8 @@ UNAUTHENTICATED(401), FORBIDDEN(403), CSRF_HEADER_MISSING(403), REGISTRATION_CLO
 - AI：**没有后端接口**。前端 `apps/web/src/ai/**` 直接请求 7 类提供商（OpenAI/Anthropic/Gemini/DeepSeek/DashScope/智谱/自定义 OpenAI 兼容）；配置在 localStorage `ee.ai.config.v1`，Key 不进服务端。
 - 验证状态：API 141 测试（PDF 偶发需单独重跑）、web 63 测试、shared 56、e2e 3；真实远端下载与 mock AI 图片识图验收见开发进度。
 
+
+### 2026-12-18 官方目录扩充
+- GET /api/wordbooks 的 catalog 从 3 本扩为 81 本（仍为 manifest 全部条目）；3 本初始状态 ready，其余 78 本 idle。接口字段不变。
+- manifest 条目新增可选 `preload` 字段（布尔，仅本地 seed 使用；API 不返回该字段）。
+

@@ -122,3 +122,10 @@
   - 图片识图弹窗支持 bankId 可选 prop；与 CustomWordbankPage 的 `existingWords` 集成。
 - 验证：typecheck/build 通过；shared 56、web 63、API 141（PDF 偶发）、e2e 3；真实远端下载（全新 DB、无本地 zip）与 mock AI 图片识图验收通过。
 
+
+## 10. 官方目录扩充（2026-12-18）
+
+- 官方目录不再仅 3 本：纳入 kajweb/dict 全部 81 本，zip 全部随 main 分发；仅 3 本 `preload: true` 由 seed 预置，其余 78 本初始不下载、列在词库中心。
+- manifest v2 新增可选 `preload?: boolean`；若任一 book 带 preload 字段，importWordbooks 只导入 preload=true（否则保持旧行为导入全部）。数据库 catalog 不存 preload，仅同步全部清单用于列表。
+- 搜索/筛选在前端本地过滤（标题/简介/slug/sourceBookId + 已下载/未下载），服务端接口不变。
+
