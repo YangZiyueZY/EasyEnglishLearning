@@ -177,7 +177,7 @@ export function PrintPage() {
           </label>
           <label className="checkbox">
             <input type="checkbox" checked={includeIpa} onChange={(e) => setIncludeIpa(e.target.checked)} />
-            <span>在英文下方显示音标 <em>IPA</em></span>
+            <span>在英文旁显示音标 <em>IPA</em></span>
           </label>
         </div>
         <div className="print-controls__summary">

@@ -68,7 +68,7 @@ function wrapIpa(value: string): string {
 }
 
 /**
- * Small-font IPA line for the English column. Shows one pronunciation when
+ * Small-font inline IPA for the English cell. Shows one pronunciation when
  * US/UK match, otherwise both; returns '' when includeIpa is false.
  */
 export function formatIpa(
