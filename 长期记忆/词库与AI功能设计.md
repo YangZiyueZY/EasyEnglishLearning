@@ -108,3 +108,17 @@
 - 前端测试：wordInput/csv 解析、AI config 存储、provider 请求与响应解析（mock fetch）、CORS 提示；e2e 覆盖词库中心、自建词库文本加词、导出、AI 配置保存在 localStorage 且不发送到本项目 API、图片识图用自定义 mock base URL。
 - 构建：web typecheck/build、api typecheck/tests、shared tests；check plain formatting.
 - 不要提交/推送；不要编辑用户数据或删除现有 bank。Lead 负责最终集成、迁移验证、README/长期记忆/推送。
+
+## 9. 实现结果与偏差（2026-12-17）
+
+- 已按本契约实现；三本 zip 进入 main；官方 catalog 与自建词库接口、前端页面、AI 本地模块与测试均已落地。
+- 偏差/实现取舍：
+  - 文本解析按换行/逗号/分号/空白拆成单个英文词；整句会被拆成单词，不保留多词短语；UI 文案已按此调整。
+  - 官方 manifest 的 `zipUrl` 使用仓库根相对路径（data/source-books/…）；解析器同时兼容 manifest 目录相对路径（测试/其他 manifest），避免重复目录。
+  - 当前网络 Node fetch 访问 raw.githubusercontent.com 会 TLS 重置；已加 curl 传输层回退（仅网络错误时），失败测试语义保持缓存/本地回退。
+  - 自建词库接口采用路由级 bodyLimit 8MB（全局仍 1MB）；导入仍限制 2MB/2000 词。
+  - AI 提供商最终未包含 Moonshot Kimi / OpenRouter；支持 OpenAI、Anthropic、Gemini、DeepSeek、DashScope、智谱 GLM、自定义 OpenAI 兼容。
+  - 自建词库删除采用硬删除并阻止 active session；当前词库被删自动切到第一个可访问词库或 null。
+  - 图片识图弹窗支持 bankId 可选 prop；与 CustomWordbankPage 的 `existingWords` 集成。
+- 验证：typecheck/build 通过；shared 56、web 63、API 141（PDF 偶发）、e2e 3；真实远端下载（全新 DB、无本地 zip）与 mock AI 图片识图验收通过。
+

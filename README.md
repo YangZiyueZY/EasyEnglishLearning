@@ -1,12 +1,13 @@
 # 易学英语 · Easily English Learning
 
-一个前后端分离的英语单词背诵网站：**学习**、**抗遗忘**、**个人主页**三部分。界面采用终末地风格（单一黄色强调、切角可点击、细线分区、宽体英文 + 粗体中文、真实数字装饰）。
+一个前后端分离的英语单词背诵网站：**学习**、**抗遗忘**、**词库**、**个人主页**四部分。界面采用终末地风格（单一黄色强调、切角可点击、细线分区、宽体英文 + 粗体中文、真实数字装饰）。
 
 开源仓库：<https://github.com/YangZiyueZY/EasyEnglishLearning> · 许可证：[AGPL-3.0-only](LICENSE)
 
 - 静态前端：React 19 + TypeScript + Vite（可独立部署到任意静态托管）
 - 动态后端：Node.js + Fastify + SQLite（better-sqlite3）
-- 词库：三本指定高中词书（来源见下）
+- 词库：官方词库中心（服务端按需从 GitHub main 拉取 manifest v2 与 zip、校验、缓存）+ 自建词库（文本 / 图片识词 / 导入导出 / 释义补全）
+- AI 识图（可选，仅本地）：OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通义千问 / DashScope、智谱 GLM、自定义 OpenAI 兼容接口；API Key 与图片不经过本项目服务端
 - 发音/释义：爱词霸、百度、有道，设置中可选，自动回退本地词库 / 浏览器 TTS
 - PDF：A4 5 组 × 5 词，左英右中，可选音标；直接下载；不可用时回退浏览器打印
 
@@ -60,13 +61,13 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 | `pnpm typecheck` | 三个 workspace 的类型检查 |
 | `pnpm e2e` | Playwright 端到端（需 API 已启动 + 已构建前端；见 e2e/README.md） |
 
-环境变量见 `.env.example`：`PORT`、`HOST`、`DATABASE_PATH`、`APP_ORIGIN`、`ALLOW_REGISTRATION`、`INVITE_CODE`、`DEFAULT_TIMEZONE`、`CHROMIUM_PATH` 等。所有密钥/配置只放 `.env`，不要提交。
+环境变量见 `.env.example`：`PORT`、`HOST`、`DATABASE_PATH`、`APP_ORIGIN`、`ALLOW_REGISTRATION`、`INVITE_CODE`、`DEFAULT_TIMEZONE`、`CHROMIUM_PATH`、`WORD_BOOK_MANIFEST_URL`、`WORD_BOOK_RAW_BASE`、`WORD_BOOK_MANIFEST_TTL_MS`、`WORD_BOOK_DOWNLOAD_TIMEOUT_MS` 等。AI 提供商/API Key **不是**服务端环境变量，只存在用户浏览器；所有服务端配置放 `.env`，不要提交。
 
 ## 界面与图标
 
 - 终末地风格：纸面 + 墨色 + 单一黄色强调、切角按钮、细线分区、宽体英文与粗体中文、真实数字。
 - 站点图标：两张叠放的单词卡（黄色前卡 + 墨色后卡 + 黑色 E）。源文件 [apps/web/public/icon.svg](apps/web/public/icon.svg)；已生成 favicon.ico、favicon.svg、16/32/48 PNG、apple-touch-icon、192/512 PWA 图标与 site.webmanifest。
-- 多端适配：360 / 390 / 430 / 768 / 1024 / 1440 宽度；手机端底部标签栏、固定操作条（学习首页 CTA 与会话操作条）、A4 预览自适应缩放、词卡/报告/日历/设置独立移动版式。
+- 多端适配：360 / 390 / 430 / 768 / 1024 / 1440 宽度；手机端底部 4 列标签栏（学习/抗遗忘/词库/个人主页）、固定操作条（学习首页 CTA 与会话操作条）、A4 预览自适应缩放、词卡/报告/日历/设置独立移动版式；词库中心、自建词库、AI 设置与图片识词弹窗均有移动版式。
 - 详细约定与断点见 [长期记忆/UI设计规范.md](长期记忆/UI设计规范.md)。
 
 ## 功能
@@ -93,6 +94,34 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 - 打印设置 + A4 预览：按首次听音日取词，5 组 × 5 词/页，左英右中，可选音标；直接下载 PDF 或浏览器打印。
 - 设置：发音源、释义源、口音（美/英）、主题（浅/深）；账号退出。
 
+## 词库中心、自建词库与 AI 识图
+
+### 官方词库按需下载
+
+- manifest v2 位于 [data/source-books/manifest.json](data/source-books/manifest.json)，三本 zip 同目录随 `main` 分发；默认从 `https://raw.githubusercontent.com/YangZiyueZY/EasyEnglishLearning/main/data/source-books/manifest.json` 拉取（`WORD_BOOK_MANIFEST_URL` 可覆盖，`WORD_BOOK_RAW_BASE` 可指向镜像）。
+- 用户在“词库中心”选择官方词库时，服务端下载 zip → 校验 `fileSize` / `SHA-256` / zip / JSONL → 事务导入 `banks` / `words` → 写入缓存 → 设为当前词库；下载一次后所有用户共享词表，学习进度各自独立。
+- 缓存：zip 在 `data/cache/wordbooks/<slug>/<version>/`，清单与状态在 SQLite `wordbook_catalog` / `app_meta`；已下载词库在 GitHub 不可达时仍可用（缓存清单 + 旧数据）；首次下载需要网络。
+- 失败处理：下载/校验/导入失败会保留旧版本与当前词库，词库状态标记 `failed` 并显示原因，可重试；同 slug 并发下载合并；版本更新标记 `updateAvailable`，显式更新时保留 word id 与学习进度，源中删除的词不自动删除。
+- 网络说明：部分网络会重置 Node 到 GitHub raw 的 TLS 连接；此时服务端自动回退系统 `curl`（再回退本地 `data/source-books` 种子 zip）。生产环境请确保 `curl` 可用；也可用 `WORD_BOOK_MANIFEST_URL` / `WORD_BOOK_RAW_BASE` 指向可达镜像。
+- 服务端接口：`GET /api/wordbooks`、`POST /api/wordbooks/refresh`、`POST /api/wordbooks/catalog/:slug/select`。
+
+### 自建词库
+
+- 独立页面 `/wordbooks` 与 `/wordbooks/:id`：新建、重命名/简介、删除、设为当前；文本加词（`@easily/shared` 的 `parseWordInputText` 预览）、图片识词、导入 JSON/CSV/文本、导出 JSON/CSV、编辑/删除/批量删除、释义补全状态与重试。
+- 自建词库属于当前账号（`banks.kind='custom'` + `owner_user_id`），仅本人可见；复用现有筛词/识词/测试/复习/抗遗忘/PDF 流程。
+- 限制：每用户 50 个自建词库、单词库上限 20,000 词、单次添加/导入 2,000 词、导入内容 ≤2MB、原图 ≤10MB、单次识图最多提取 300 词。
+- 释义：复用现有词典适配器（爱词霸 → 百度 → 有道 → 本地词库）后台异步补全；用户提供的释义直接采用；补全失败可在管理页重试。
+- 删除词条/词库会级联删除学习进度与历史；存在进行中的学习/复习/抗遗忘会话时拒绝删除。
+
+### AI 识图（仅本地）
+
+- 独立页面 `/wordbooks/ai`：选择提供商、填写 API Key、可选 Base URL、自动/手动拉取模型列表、选择或手填模型、保存/清除。
+- 支持：OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通义千问 / DashScope、智谱 GLM、自定义 OpenAI 兼容接口（可填 `http://localhost:...` 本机代理）。
+- **AI 配置、API Key、模型请求与图片都只在浏览器本地**：localStorage key 为 `ee.ai.config.v1`；模型列表请求与识图请求由浏览器直接发往提供商，不经过本项目后端，不写入服务端数据库/日志。
+- 图片在浏览器压缩为长边 ≤1600px 的 JPEG 后发送；识图结果先展示勾选列表（已在词库的词自动跳过），确认后只把选中的单词文本提交到自建词库。
+- 若提供商不允许浏览器跨域（CORS）：页面给出明确中文提示，可改用官方直连可用的提供商，或在自定义接口中填写本机代理 Base URL（One-API / Ollama 等）；不会回落到本项目服务端。
+- 完整实现约定与边界见 [长期记忆/词库与AI功能设计.md](长期记忆/词库与AI功能设计.md)。
+
 ## 词库
 
 | 应用词库 | 来源仓库 ID | 原始词数 | 实际入库 |
@@ -117,8 +146,9 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 ```
 apps/web       React 静态前端
 apps/api       Fastify + SQLite 动态后端
-packages/shared  纯领域算法（21 天排期、120 抽样、日期）与测试
-data/source-books  三本词书 zip + manifest
+packages/shared  纯领域算法（21 天排期、120 抽样、日期、词表解析）与测试
+data/source-books  三本词书 zip + manifest（v2）
+data/cache/wordbooks  服务端按需下载的词库缓存（gitignored）
 e2e            Playwright 端到端测试
 长期记忆/       项目记忆与交接文档（先读这里）
 ```
@@ -127,9 +157,10 @@ e2e            Playwright 端到端测试
 
 ## 测试
 
-- 领域：52 个 Vitest 测试（`packages/shared/tests`）。
-- 后端：86 个 Vitest 测试（API、状态机、数据源解析、导入、PDF、静态托管），使用 Fastify inject + 临时 SQLite。
-- 端到端：Playwright 2 条真实浏览器流程（注册→学习→测试报告→复习报告；个人主页 + PDF 下载），需先启动 API 并构建前端。
+- 领域：56 个 Vitest 测试（`packages/shared/tests`，含单词列表解析）。
+- 前端单元：63 个 Vitest 测试（`apps/web/src/ai/__tests__`，配置存储、7 类提供商、模型/识图响应解析、图片压缩、AI 设置页与图片弹窗冒烟；全部 mock fetch）。
+- 后端：141 个 Vitest 测试（API、状态机、数据源解析、manifest v2、官方词库下载/校验/缓存/版本更新、自建词库 CRUD/权限/导入导出/补全、PDF、静态托管），使用 Fastify inject + 临时 SQLite；Chromium PDF 测试较重，系统高负载时可能偶发 `Printing failed`，单独重跑可通过。
+- 端到端：Playwright 3 条真实浏览器流程（注册→学习→测试报告→复习报告；个人主页 + PDF 下载；词库中心→新建自建词库→文本加词→导出 JSON），需先启动 API 并构建前端。
 - 手动验收记录见 [长期记忆/开发进度.md](长期记忆/开发进度.md)。
 
 ## 字体与素材

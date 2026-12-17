@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { execFile } from 'node:child_process';
 import type { DB } from '../db/client.ts';
 import { config, ensureDir, resolveFromRoot } from '../config.ts';
 import { AppError, appError } from '../lib/errors.ts';
@@ -92,6 +93,53 @@ function downloadTimeoutMs(): number {
   return Number.isFinite(value) && value > 0 ? value : 30_000;
 }
 
+/**
+ * Some networks reset Node's TLS connections to raw.githubusercontent.com even
+ * though curl works (observed in the deployment environment). Use curl as a
+ * last-resort HTTP transport for remote manifest/zip downloads. Arguments are
+ * passed directly (no shell), so URLs are not interpreted by a shell.
+ */
+function curlFetchBuffer(url: string, timeoutMs: number, maxBytes: number, accept: string): Promise<Buffer> {
+  const args = [
+    '-fsSL',
+    '--max-time', String(Math.max(1, Math.ceil(timeoutMs / 1000))),
+    '--max-filesize', String(maxBytes),
+    '-H', `Accept: ${accept}`,
+    '-H', 'User-Agent: EasilyEnglish/0.1',
+    url,
+  ];
+  return new Promise((resolve, reject) => {
+    execFile(
+      'curl',
+      args,
+      { timeout: timeoutMs + 5_000, maxBuffer: maxBytes + 1024 * 1024, encoding: 'buffer' },
+      (error, stdout) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve(Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout as unknown as string));
+      },
+    );
+  });
+}
+
+/**
+ * Only retry with curl for transport-level failures (the raw.githubusercontent
+ * TLS reset case). HTTP errors, aborted requests and invalid payloads should
+ * keep their existing failure/fallback semantics (cache/local manifest).
+ */
+function shouldTryCurlFallback(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  if (error.name === 'AbortError' || /aborted/i.test(error.message)) return false;
+  const cause = (error as { cause?: { code?: string } }).cause;
+  const code = cause?.code;
+  if (code) {
+    return ['ECONNRESET', 'ECONNREFUSED', 'ENOTFOUND', 'ETIMEDOUT', 'EAI_AGAIN', 'EPIPE', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT'].includes(code);
+  }
+  return /fetch failed/i.test(error.message);
+}
+
 // ---------------------------------------------------------------------------
 // app_meta helpers (manifest cache)
 // ---------------------------------------------------------------------------
@@ -130,17 +178,32 @@ async function fetchRemoteManifest(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const headers: Record<string, string> = { accept: 'application/json' };
-    if (etag) headers['if-none-match'] = etag;
-    const response = await fetch(url, { headers, signal: controller.signal, redirect: 'follow' });
-    const responseEtag = response.headers.get('etag');
-    if (response.status === 304) {
-      return { status: 304, etag: responseEtag ?? etag };
+    try {
+      const headers: Record<string, string> = { accept: 'application/json' };
+      if (etag) headers['if-none-match'] = etag;
+      const response = await fetch(url, { headers, signal: controller.signal, redirect: 'follow' });
+      const responseEtag = response.headers.get('etag');
+      if (response.status === 304) {
+        return { status: 304, etag: responseEtag ?? etag };
+      }
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const body = await response.text();
+      if (body.length > MAX_MANIFEST_BYTES) throw new Error('manifest 过大');
+      return { status: 200, body, etag: responseEtag };
+    } catch (fetchError) {
+      // Last-resort transport: curl (no conditional request; always fetch body).
+      if (!shouldTryCurlFallback(fetchError)) throw fetchError;
+      try {
+        const buffer = await curlFetchBuffer(url, timeoutMs, MAX_MANIFEST_BYTES, 'application/json');
+        if (buffer.length > MAX_MANIFEST_BYTES) throw new Error('manifest 过大');
+        return { status: 200, body: buffer.toString('utf8'), etag: null };
+      } catch (curlError) {
+        if (!config.isTest) {
+          console.error('[wordbooks] curl fallback failed', { url, error: errorMessage(curlError) });
+        }
+        throw fetchError;
+      }
     }
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const body = await response.text();
-    if (body.length > MAX_MANIFEST_BYTES) throw new Error('manifest 过大');
-    return { status: 200, body, etag: responseEtag };
   } finally {
     clearTimeout(timer);
   }
@@ -463,7 +526,7 @@ function resolveZipTarget(zipUrl: string, manifestUrl: string): ZipTarget {
   if (rawBase) return { kind: 'url', value: joinUrl(rawBase, zipUrl) };
   if (/^https?:\/\//i.test(manifestUrl)) {
     try {
-      return { kind: 'url', value: new URL(zipUrl, manifestUrl).toString() };
+      return { kind: 'url', value: resolveRelativeZipUrl(zipUrl, manifestUrl) };
     } catch {
       /* fall through to local */
     }
@@ -471,21 +534,62 @@ function resolveZipTarget(zipUrl: string, manifestUrl: string): ZipTarget {
   return { kind: 'file', value: localZipCandidates(zipUrl)[0] ?? '' };
 }
 
+/**
+ * zipUrl is relative to the repository root in the production manifest
+ * (manifest lives at .../data/source-books/manifest.json, zipUrl is
+ * "data/source-books/file.zip"). Test/other manifests may instead use paths
+ * relative to the manifest directory ("zips/a.zip"). Support both: when the
+ * zip path repeats a trailing part of the manifest directory, resolve it
+ * against the ancestor directory before that overlap.
+ */
+export function resolveRelativeZipUrl(zipUrl: string, manifestUrl: string): string {
+  const manifest = new URL(manifestUrl);
+  const zipParts = zipUrl.replace(/^\.?\//, '').split('/').filter((part) => part.length > 0);
+  const dirParts = manifest.pathname.split('/').filter((part) => part.length > 0);
+  dirParts.pop(); // drop manifest file name
+  let overlap = 0;
+  for (let n = Math.min(dirParts.length, zipParts.length - 1); n >= 1; n -= 1) {
+    if (dirParts.slice(dirParts.length - n).join('/') === zipParts.slice(0, n).join('/')) {
+      overlap = n;
+      break;
+    }
+  }
+  if (overlap > 0 && zipParts.length > overlap) {
+    const rootParts = dirParts.slice(0, dirParts.length - overlap);
+    return new URL(`/${[...rootParts, ...zipParts].join('/')}`, manifest.origin).toString();
+  }
+  return new URL(zipUrl, manifestUrl).toString();
+}
+
 async function fetchZipBuffer(url: string, timeoutMs: number): Promise<Buffer> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      redirect: 'follow',
-      headers: { accept: 'application/zip, application/octet-stream, */*' },
-    });
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const lengthHeader = Number(response.headers.get('content-length'));
-    if (Number.isFinite(lengthHeader) && lengthHeader > MAX_ZIP_BYTES) throw new Error('词库文件过大');
-    const buffer = Buffer.from(await response.arrayBuffer());
-    if (buffer.length > MAX_ZIP_BYTES) throw new Error('词库文件过大');
-    return buffer;
+    try {
+      const response = await fetch(url, {
+        signal: controller.signal,
+        redirect: 'follow',
+        headers: { accept: 'application/zip, application/octet-stream, */*' },
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const lengthHeader = Number(response.headers.get('content-length'));
+      if (Number.isFinite(lengthHeader) && lengthHeader > MAX_ZIP_BYTES) throw new Error('词库文件过大');
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (buffer.length > MAX_ZIP_BYTES) throw new Error('词库文件过大');
+      return buffer;
+    } catch (fetchError) {
+      if (!shouldTryCurlFallback(fetchError)) throw fetchError;
+      try {
+        const buffer = await curlFetchBuffer(url, timeoutMs, MAX_ZIP_BYTES, 'application/zip, application/octet-stream, */*');
+        if (buffer.length > MAX_ZIP_BYTES) throw new Error('词库文件过大');
+        return buffer;
+      } catch (curlError) {
+        if (!config.isTest) {
+          console.error('[wordbooks] manifest curl fallback failed', { url, error: errorMessage(curlError) });
+        }
+        throw fetchError;
+      }
+    }
   } finally {
     clearTimeout(timer);
   }

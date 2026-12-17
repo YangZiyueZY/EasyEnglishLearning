@@ -244,3 +244,13 @@ UNAUTHENTICATED(401), FORBIDDEN(403), CSRF_HEADER_MISSING(403), REGISTRATION_CLO
   - 撤销接口不接受 expectedStepNo；服务端原子撤销当时最新活跃步（前端串行操作，无影响）。
   - 数据模块：词库实际入库 3665 / 3665 / 2340（源 3668 / 3668 / 2340，按 normalized 去重），详见 词库与发音配置。
 - 测试：packages/shared 52 测试；apps/api 86 测试；Playwright e2e 2 条（e2e/learning.spec.ts、e2e/print.spec.ts）。
+
+## 11. 词库、自建词库与 AI（2026-12-17 新增）
+
+- 官方词库（需登录）：`GET /api/wordbooks` → `{ manifest, catalog, customBanks }`；`POST /api/wordbooks/refresh`；`POST /api/wordbooks/catalog/:slug/select`（下载/校验/导入/缓存后设为当前词库）。详见 [词库与AI功能设计](./词库与AI功能设计.md)。
+- `Bank` 增加 `kind: 'official'|'custom'`、`ownerUserId`、`version`；`/api/auth/me`、bootstrap 只返回可访问词库（官方已下载 + 当前用户自建）；`PATCH /api/settings` 的 currentBankId 必须是可访问 bank（否则 404 BANK_NOT_FOUND）；home/anti/print/session 路由统一访问校验。
+- 自建词库：`POST /api/custom-banks`；`GET/PATCH/DELETE /api/custom-banks/:id`；`POST /api/custom-banks/:id/words`；`PATCH/DELETE /api/custom-banks/:id/words/:wordId`；`POST /api/custom-banks/:id/words/batch-delete`；`POST /api/custom-banks/:id/import`；`GET /api/custom-banks/:id/export?format=json|csv`；`POST /api/custom-banks/:id/enrich`。仅 owner 可访问，非 owner 返回 404 CUSTOM_BANK_NOT_FOUND。
+- 新错误码：BANK_NOT_FOUND(404)、WORD_BOOK_NOT_FOUND(404)、WORD_BOOK_DOWNLOAD_FAILED(502)、WORD_BOOK_INVALID(502)、MANIFEST_UNAVAILABLE(503)、WORD_BOOK_IN_PROGRESS(409，保留)、CUSTOM_BANK_NOT_FOUND(404)、CUSTOM_BANK_LIMIT(422)、CUSTOM_BANK_WORD_LIMIT(422)、BANK_HAS_ACTIVE_SESSION(409)、DUPLICATE_WORD(409)、IMPORT_INVALID(400)、IMPORT_TOO_LARGE(413)。
+- AI：**没有后端接口**。前端 `apps/web/src/ai/**` 直接请求 7 类提供商（OpenAI/Anthropic/Gemini/DeepSeek/DashScope/智谱/自定义 OpenAI 兼容）；配置在 localStorage `ee.ai.config.v1`，Key 不进服务端。
+- 验证状态：API 141 测试（PDF 偶发需单独重跑）、web 63 测试、shared 56、e2e 3；真实远端下载与 mock AI 图片识图验收见开发进度。
+
