@@ -30,4 +30,3 @@ E2E_ADMIN_USERNAME=<admin用户名> E2E_ADMIN_PASSWORD=<admin密码> pnpm e2e
 ```
 
 未设置这两个环境变量时该用例会跳过。管理员账号可通过 `pnpm admin:promote <用户名>` 创建；不要使用真实管理员密码之外的方式在测试中直接改库。
-
