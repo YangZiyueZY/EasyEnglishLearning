@@ -2,7 +2,7 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from './Toast';
 import { Glyph } from './Glyph';
-import type { ChangeEvent } from 'react';
+import { SelectMenu } from './SelectMenu';
 
 const NAV = [
   { to: '/learn', eyebrow: 'LEARN', label: '学习', glyph: 'book' as const },
@@ -20,8 +20,8 @@ export function MainLayout() {
     ? settings!.currentBankId
     : banks[0]?.id ?? null;
 
-  async function changeBank(e: ChangeEvent<HTMLSelectElement>) {
-    const next = Number(e.target.value);
+  async function changeBank(value: string) {
+    const next = Number(value);
     if (!next || next === currentBankId) return;
     try { await updateSettings({ currentBankId: next }); }
     catch (err) { toast(err instanceof Error ? err.message : '切换词库失败', 'warn'); }
@@ -55,12 +55,21 @@ export function MainLayout() {
 
           <div className="topbar__tools">
             {banks.length > 0 && (
-              <label className="bank-switch">
+              <div className="bank-switch">
                 <span className="eyebrow bank-switch__label">// 词库</span>
-                <select value={currentBankId ?? ''} onChange={(e) => void changeBank(e)} aria-label="切换词库" className="select bank-switch__select">
-                  {banks.map((bank) => <option key={bank.id} value={bank.id}>{bank.title}{bank.kind === 'custom' ? '（自建）' : ''}</option>)}
-                </select>
-              </label>
+                <SelectMenu
+                  className="bank-switch__select"
+                  compact
+                  tone="dark"
+                  value={currentBankId !== null ? String(currentBankId) : ''}
+                  options={banks.map((bank) => ({
+                    value: String(bank.id),
+                    label: bank.title + (bank.kind === 'custom' ? '（自建）' : ''),
+                  }))}
+                  onChange={(value) => void changeBank(value)}
+                  ariaLabel="切换词库"
+                />
+              </div>
             )}
             <NavLink to="/settings" className={({ isActive }) => `icon-btn topbar__icon ${isActive ? 'is-active' : ''}`} aria-label="设置" title="设置">
               <Glyph name="settings" size={19} />

@@ -2,6 +2,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useToast } from '../components/Toast';
 import { Glyph } from '../components/Glyph';
+import { SelectMenu } from '../components/SelectMenu';
 import type { Accent, Settings, SourceChoice, Theme } from '../api/types';
 
 const SOURCES: Array<{ value: SourceChoice; label: string; note: string }> = [
@@ -43,28 +44,39 @@ export function SettingsPage() {
             <div><div className="eyebrow">// DATA SOURCES</div><h2 id="set-sources" className="panel__title">发音与释义数据源</h2></div>
           </header>
           <div className="form">
-            <label className="field">
-              <span className="field__label">发音数据源 <em>PRONUNCIATION</em></span>
-              <select className="select" value={settings.audioSource} onChange={(e) => void save({ audioSource: e.target.value as SourceChoice })}>
-                {SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-              </select>
+            <div className="field">
+              <span id="settings-audio-source-label" className="field__label">发音数据源 <em>PRONUNCIATION</em></span>
+              <SelectMenu
+                id="settings-audio-source"
+                ariaLabelledBy="settings-audio-source-label"
+                value={settings.audioSource}
+                options={SOURCES.map((s) => ({ value: s.value, label: s.label }))}
+                onChange={(value) => void save({ audioSource: value as SourceChoice })}
+              />
               <span className="field__hint">{SOURCES.find((s) => s.value === settings.audioSource)?.note}</span>
-            </label>
-            <label className="field">
-              <span className="field__label">释义数据源 <em>DEFINITION</em></span>
-              <select className="select" value={settings.explainSource} onChange={(e) => void save({ explainSource: e.target.value as SourceChoice })}>
-                {SOURCES.map((s) => <option key={s.value} value={s.value}>{s.label}</option>)}
-              </select>
+            </div>
+            <div className="field">
+              <span id="settings-explain-source-label" className="field__label">释义数据源 <em>DEFINITION</em></span>
+              <SelectMenu
+                id="settings-explain-source"
+                ariaLabelledBy="settings-explain-source-label"
+                value={settings.explainSource}
+                options={SOURCES.map((s) => ({ value: s.value, label: s.label }))}
+                onChange={(value) => void save({ explainSource: value as SourceChoice })}
+              />
               <span className="field__hint">{SOURCES.find((s) => s.value === settings.explainSource)?.note}</span>
-            </label>
-            <label className="field">
-              <span className="field__label">发音口音 <em>ACCENT</em></span>
-              <select className="select" value={settings.accent} onChange={(e) => void save({ accent: e.target.value as Accent })}>
-                <option value="us">美音 / US</option>
-                <option value="uk">英音 / UK</option>
-              </select>
+            </div>
+            <div className="field">
+              <span id="settings-accent-label" className="field__label">发音口音 <em>ACCENT</em></span>
+              <SelectMenu
+                id="settings-accent"
+                ariaLabelledBy="settings-accent-label"
+                value={settings.accent}
+                options={[{ value: 'us', label: '美音 / US' }, { value: 'uk', label: '英音 / UK' }]}
+                onChange={(value) => void save({ accent: value as Accent })}
+              />
               <span className="field__hint">部分站点不支持所选口音时，会使用它可用的口音或回退。</span>
-            </label>
+            </div>
           </div>
           <div className="callout callout--info">
             <div className="eyebrow">// ABOUT THE SOURCES</div>
@@ -81,14 +93,17 @@ export function SettingsPage() {
             <div><div className="eyebrow">// APPEARANCE</div><h2 id="set-appearance" className="panel__title">外观</h2></div>
           </header>
           <div className="form">
-            <label className="field">
-              <span className="field__label">主题 <em>THEME</em></span>
-              <select className="select" value={settings.theme} onChange={(e) => void save({ theme: e.target.value as Theme })}>
-                <option value="light">浅色 · 纸面</option>
-                <option value="dark">深色 · 夜读</option>
-              </select>
+            <div className="field">
+              <span id="settings-theme-label" className="field__label">主题 <em>THEME</em></span>
+              <SelectMenu
+                id="settings-theme"
+                ariaLabelledBy="settings-theme-label"
+                value={settings.theme}
+                options={[{ value: 'light', label: '浅色 · 纸面' }, { value: 'dark', label: '深色 · 夜读' }]}
+                onChange={(value) => void save({ theme: value as Theme })}
+              />
               <span className="field__hint">深色是同样完整的主题，不是简单反色；黄色只用于主要操作与当前位置。</span>
-            </label>
+            </div>
           </div>
         </section>
 

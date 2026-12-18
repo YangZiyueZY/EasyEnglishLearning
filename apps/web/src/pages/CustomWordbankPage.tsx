@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { api, ApiError } from '../api/client';
 import type { AddCustomWordsResult, CustomBankDetail, CustomBankImportFormat, CustomWord, CustomWordPatch, ImportCustomBankResult } from '../api/types';
 import { Glyph } from '../components/Glyph';
+import { SelectMenu } from '../components/SelectMenu';
 import { ImageExtractDialog } from '../components/ImageExtractDialog';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
@@ -713,12 +714,16 @@ export function CustomWordbankPage() {
             <span className="sr-only">搜索单词或释义</span>
             <input className="input" type="search" value={qInput} onChange={(e) => setQInput(e.target.value)} placeholder="搜索单词或释义" />
           </label>
-          <label className="wb-limit">
+          <div className="wb-limit">
             <span className="eyebrow">// 每页</span>
-            <select className="select" value={limit} onChange={(e) => { setLimit(Number(e.target.value)); setOffset(0); }} aria-label="每页显示数量">
-              {LIMIT_OPTIONS.map((n) => <option key={n} value={n}>{n}</option>)}
-            </select>
-          </label>
+            <SelectMenu
+              compact
+              value={String(limit)}
+              options={LIMIT_OPTIONS.map((n) => ({ value: String(n), label: String(n) }))}
+              onChange={(value) => { setLimit(Number(value)); setOffset(0); }}
+              ariaLabel="每页显示数量"
+            />
+          </div>
           <button type="button" className="icon-btn wb-refresh" onClick={reload} disabled={listLoading} aria-label="刷新词表" title="刷新词表"><Glyph name="refresh" size={18} /></button>
         </div>
         {q && (

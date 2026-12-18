@@ -5,6 +5,7 @@ import { api, ApiError } from '../api/client';
 import type { PrintData, PrintWord } from '../api/types';
 import { useToast } from '../components/Toast';
 import { Glyph } from '../components/Glyph';
+import { DatePicker } from '../components/DatePicker';
 
 function chunk<T>(arr: T[], size: number): T[][] {
   const out: T[][] = [];
@@ -171,10 +172,16 @@ export function PrintPage() {
 
       <section className="panel print-controls no-print" aria-label="打印设置">
         <div className="print-controls__fields">
-          <label className="field">
-            <span className="field__label">日期 <em>DATE</em></span>
-            <input className="input" type="date" value={date} max={today ?? undefined} onChange={(e) => setDate(e.target.value)} />
-          </label>
+          <div className="field">
+            <span id="print-date-label" className="field__label">日期 <em>DATE</em></span>
+            <DatePicker
+              id="print-date"
+              ariaLabelledBy="print-date-label"
+              value={date}
+              max={today ?? undefined}
+              onChange={setDate}
+            />
+          </div>
           <label className="checkbox">
             <input type="checkbox" checked={includeIpa} onChange={(e) => setIncludeIpa(e.target.checked)} />
             <span>在英文旁显示音标 <em>IPA</em></span>

@@ -1,0 +1,304 @@
+/* ============================================================
+   Custom form controls — Endfield theme (no browser-default select,
+   checkbox, radio or native date picker UI)
+   ============================================================ */
+
+.select-menu { position: relative; display: block; width: 100%; min-width: 0; }
+.select-menu__trigger {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 6px 7px 12px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: left;
+  cursor: pointer;
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 7px), calc(100% - 7px) 100%, 0 100%);
+  transition: background-color 120ms var(--mech), border-color 120ms var(--mech);
+  -webkit-tap-highlight-color: transparent;
+}
+.select-menu__trigger:hover:not(:disabled) { border-color: var(--ink); }
+.select-menu.is-open .select-menu__trigger { border-color: var(--ink); background: var(--chip); }
+.select-menu__trigger:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.select-menu__trigger:disabled { opacity: 0.35; cursor: not-allowed; }
+.select-menu__value { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.select-menu__value.is-placeholder { color: var(--ink-2); }
+.select-menu__chevron {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--ink);
+  color: var(--panel);
+  transition: background-color 120ms var(--mech), color 120ms var(--mech);
+}
+.select-menu__chevron::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.6px solid currentColor;
+  border-bottom: 1.6px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+  transition: transform 120ms var(--mech);
+}
+.select-menu.is-open .select-menu__chevron { background: var(--signal); color: var(--on-signal); }
+.select-menu.is-open .select-menu__chevron::before { transform: translateY(1px) rotate(-135deg); }
+
+.select-menu--compact .select-menu__trigger { min-height: 34px; padding: 4px 5px 4px 9px; font-size: 12px; }
+.select-menu--compact .select-menu__chevron { width: 18px; height: 18px; }
+.select-menu--compact .select-menu__chevron::before { width: 5px; height: 5px; }
+
+.select-menu--dark .select-menu__trigger { background: #242424; border-color: #474747; color: #ededed; }
+.select-menu--dark .select-menu__trigger:hover:not(:disabled) { border-color: #9a9a9a; }
+.select-menu--dark.is-open .select-menu__trigger { background: #2d2d2d; border-color: #9a9a9a; }
+.select-menu--dark .select-menu__value.is-placeholder { color: #a8a8a8; }
+.select-menu--dark .select-menu__chevron { background: #ededed; color: #161616; }
+.select-menu--dark.is-open .select-menu__chevron { background: var(--signal); color: var(--on-signal); }
+.select-menu--dark .select-menu__trigger:focus-visible { outline-color: var(--signal); }
+
+.select-menu__panel {
+  position: fixed;
+  z-index: 1600;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-top: 4px solid var(--ink);
+  animation: ef-control-in 120ms var(--ease);
+}
+.select-menu__head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px 4px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: 9.5px;
+  line-height: 1.4;
+}
+.select-menu__head .eyebrow { font-size: 9px; margin: 0; }
+.select-menu__list { list-style: none; margin: 0; padding: 4px; overflow-y: auto; min-height: 0; flex: 1 1 auto; }
+.select-menu__option {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.select-menu__option.is-active:not(.is-selected) { background: var(--chip); border-color: var(--ink); }
+.select-menu__option.is-selected { background: var(--signal); color: var(--on-signal); }
+.select-menu__option.is-disabled { opacity: 0.38; cursor: not-allowed; }
+.select-menu__idx { flex: 0 0 auto; width: 20px; font-size: 9px; letter-spacing: 0.08em; opacity: 0.62; font-variant-numeric: tabular-nums; }
+.select-menu__label { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.select-menu__tick { flex: 0 0 auto; display: inline-flex; align-items: center; }
+
+.select-menu__panel--dark { background: #1b1b1b; color: #ededed; border-color: #6a6a6a; border-top-color: #ededed; }
+.select-menu__panel--dark .select-menu__head { color: #a8a8a8; border-bottom-color: #353535; }
+.select-menu__panel--dark .select-menu__option { color: #ededed; }
+.select-menu__panel--dark .select-menu__option.is-active:not(.is-selected) { background: #2c2c2c; border-color: #8c8c8c; }
+.select-menu__panel--dark .select-menu__option.is-selected { background: var(--signal); color: var(--on-signal); }
+.select-menu__panel--dark .select-menu__idx { color: #a8a8a8; opacity: 1; }
+
+.select-menu__list::-webkit-scrollbar { width: 8px; }
+.select-menu__list::-webkit-scrollbar-track { background: var(--paper); }
+.select-menu__list::-webkit-scrollbar-thumb { background: var(--ink); }
+.select-menu__panel--dark .select-menu__list::-webkit-scrollbar-track { background: #1b1b1b; }
+.select-menu__panel--dark .select-menu__list::-webkit-scrollbar-thumb { background: #bdbdbd; }
+
+/* ---------- Date picker ---------- */
+.date-picker__trigger .date-picker__value { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.date-picker__trigger .date-picker__value > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.date-picker__trigger .date-picker__value > svg { flex: 0 0 auto; color: var(--ink-2); }
+
+.date-picker__panel {
+  position: fixed;
+  z-index: 1600;
+  padding: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  border: 1px solid var(--ink);
+  border-top: 4px solid var(--ink);
+  animation: ef-control-in 120ms var(--ease);
+}
+.date-picker__head { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; padding-bottom: 7px; border-bottom: 1px solid var(--rule); }
+.date-picker__head .eyebrow { font-size: 9px; margin-bottom: 2px; }
+.date-picker__month { display: block; font-family: var(--font-ui); font-size: 19px; font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.date-picker__nav { display: flex; gap: 3px; }
+.date-picker__navbtn { width: 32px; height: 32px; border: 1px solid var(--rule); background: var(--panel); }
+.date-picker__navbtn:disabled { opacity: 0.3; cursor: not-allowed; }
+.date-picker__grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 1px;
+  margin-top: 8px;
+  background: var(--rule);
+  border: 1px solid var(--rule);
+}
+.date-picker__weekday {
+  min-height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--paper);
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+}
+.date-picker__blank { min-height: 32px; background: var(--paper); }
+.date-picker__day {
+  position: relative;
+  min-height: 32px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: var(--panel);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 100ms var(--mech);
+}
+.date-picker__day:hover:not(:disabled) { background: var(--chip); }
+.date-picker__day:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; z-index: 1; }
+.date-picker__day.is-today { background: var(--today-bg); font-weight: 800; }
+.date-picker__day.is-selected { background: var(--signal); color: var(--on-signal); font-weight: 800; }
+.date-picker__day.is-disabled { opacity: 0.28; cursor: not-allowed; background: var(--panel); }
+.date-picker__todaymark { position: absolute; left: 0; top: 0; width: 100%; height: 3px; background: var(--signal); }
+.date-picker__day.is-selected .date-picker__todaymark { background: var(--ink); }
+.date-picker__foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.date-picker__hint { font-family: var(--font-ui); font-size: 9.5px; letter-spacing: 0.04em; color: var(--ink-2); }
+.date-picker__todaybtn { min-height: 32px; padding: 0 10px; font-size: 11.5px; }
+
+/* ---------- Checkboxes / radios: no native browser chrome ---------- */
+input[type='checkbox']:not(.sr-only),
+input[type='radio']:not(.sr-only) {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  padding: 0;
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-content: center;
+  border: 1.5px solid var(--ink);
+  border-radius: 0;
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+  transition: background-color 110ms var(--mech), border-color 110ms var(--mech);
+}
+input[type='checkbox']:not(.sr-only)::before {
+  content: '';
+  width: 9px;
+  height: 5px;
+  border-left: 2px solid var(--paper);
+  border-bottom: 2px solid var(--paper);
+  transform: rotate(-45deg) translate(0, -1px) scale(0);
+  transition: transform 110ms var(--mech);
+}
+input[type='radio']:not(.sr-only)::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: var(--ink);
+  transform: scale(0);
+  transition: transform 110ms var(--mech);
+}
+input[type='checkbox']:not(.sr-only):checked,
+input[type='radio']:not(.sr-only):checked { background: var(--ink); border-color: var(--ink); }
+input[type='checkbox']:not(.sr-only):checked::before,
+input[type='radio']:not(.sr-only):checked::before { transform: rotate(-45deg) translate(0, -1px) scale(1); }
+input[type='radio']:not(.sr-only):checked::before { transform: scale(1); }
+input[type='checkbox']:not(.sr-only):hover:not(:disabled),
+input[type='radio']:not(.sr-only):hover:not(:disabled) { border-color: var(--ink); background: var(--chip); }
+input[type='checkbox']:not(.sr-only):checked:hover:not(:disabled),
+input[type='radio']:not(.sr-only):checked:hover:not(:disabled) { background: var(--ink); }
+input[type='checkbox']:not(.sr-only):focus-visible,
+input[type='radio']:not(.sr-only):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+input[type='checkbox']:not(.sr-only):disabled,
+input[type='radio']:not(.sr-only):disabled { opacity: 0.35; cursor: not-allowed; }
+
+/* Compact checkbox usages retain their sizes. */
+.wb-checkall input[type='checkbox'],
+.wb-word__check input[type='checkbox'] { width: 16px; height: 16px; }
+.wb-checkall input[type='checkbox']::before,
+.wb-word__check input[type='checkbox']::before { width: 8px; height: 4px; }
+
+/* ---------- Bank switch in the command bar ---------- */
+.bank-switch .select-menu { width: auto; min-width: 172px; max-width: 230px; flex: 0 1 auto; }
+.bank-switch .select-menu__trigger { min-height: 38px; padding: 5px 5px 5px 10px; font-size: 12.5px; }
+.bank-switch .select-menu__chevron { width: 20px; height: 20px; }
+
+@media (max-width: 900px) {
+  .bank-switch .select-menu { max-width: 190px; min-width: 0; }
+  .bank-switch .select-menu__trigger { min-height: 36px; font-size: 12px; }
+}
+@media (max-width: 520px) {
+  .bank-switch .select-menu { max-width: 146px; }
+  .bank-switch .select-menu__trigger { min-height: 34px; padding: 4px 4px 4px 7px; font-size: 11px; }
+  .bank-switch .select-menu__chevron { width: 18px; height: 18px; }
+}
+@media (max-width: 390px) {
+  .bank-switch .select-menu { max-width: 124px; }
+}
+
+/* Wordbook page-size control */
+.wb-limit .select-menu { width: 78px; flex: 0 0 auto; }
+.wb-limit .select-menu__trigger { min-height: 40px; padding: 4px 4px 4px 8px; font-size: 12px; }
+.wb-limit .select-menu__chevron { width: 19px; height: 19px; }
+
+/* Hide browser-native search decorations so the custom input chrome stays clean. */
+input[type='search']::-webkit-search-cancel-button,
+input[type='search']::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+
+/* Native select fallback (normally no native selects remain). */
+select.select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 34px;
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%), linear-gradient(135deg, var(--ink) 50%, transparent 50%);
+  background-position: calc(100% - 18px) 50%, calc(100% - 12px) 50%;
+  background-size: 6px 6px, 6px 6px;
+  background-repeat: no-repeat;
+}
+
+@keyframes ef-control-in {
+  from { opacity: 0; transform: translateY(-3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .select-menu__panel, .date-picker__panel { animation: none; }
+  .select-menu__trigger, .select-menu__chevron, .select-menu__chevron::before,
+  .date-picker__day, input[type='checkbox']:not(.sr-only), input[type='radio']:not(.sr-only),
+  input[type='checkbox']:not(.sr-only)::before, input[type='radio']:not(.sr-only)::before { transition: none !important; }
+}

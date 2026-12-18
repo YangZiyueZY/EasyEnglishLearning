@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Glyph } from '../components/Glyph';
+import { SelectMenu } from '../components/SelectMenu';
 import { useToast } from '../components/Toast';
 import {
   AI_CONFIG_STORAGE_KEY,
@@ -576,22 +577,23 @@ export function AiSettingsPage() {
                 <label className="field__label" htmlFor="ai-model-select">
                   从拉取的模型中选择 <em>{profileModels.length} MODELS</em>
                 </label>
-                <select
+                <SelectMenu
                   id="ai-model-select"
-                  className="select"
+                  ariaLabel="从拉取的模型中选择"
                   value={profileModels.includes(profile.model ?? '') ? (profile.model ?? '') : ''}
-                  onChange={(e) => {
-                    const value = e.target.value;
+                  options={[
+                    {
+                      value: '',
+                      label: profile.model && !profileModels.includes(profile.model)
+                        ? '当前手动模型：' + profile.model
+                        : '选择模型…',
+                    },
+                    ...profileModels.map((model) => ({ value: model, label: model })),
+                  ]}
+                  onChange={(value) => {
                     if (value) updateProfile(providerId, { model: value });
                   }}
-                >
-                  <option value="">
-                    {profile.model && !profileModels.includes(profile.model) ? '当前手动模型：' + profile.model : '选择模型…'}
-                  </option>
-                  {profileModels.map((model) => (
-                    <option key={model} value={model}>{model}</option>
-                  ))}
-                </select>
+                />
                 {profile.modelsFetchedAt && (
                   <span className="field__hint">上次拉取：{formatSavedAt(profile.modelsFetchedAt)}</span>
                 )}

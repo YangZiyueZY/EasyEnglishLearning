@@ -9,6 +9,7 @@ import '@fontsource/noto-sans-sc/700.css';
 import './styles/app.css';
 import './styles/refine.css';
 import './styles/wordbooks.css';
+import './styles/controls.css';
 import { App } from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { ToastProvider } from './components/Toast';

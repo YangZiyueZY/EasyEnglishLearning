@@ -69,8 +69,11 @@ describe('AiSettingsPage', () => {
     const callUrl = String((fetchMock.mock.calls[0] as unknown[])[0]);
     expect(callUrl).toBe('https://api.openai.com/v1/models');
     expect(callUrl).not.toContain('sk-ui-test');
-    const select = container.querySelector('#ai-model-select') as HTMLSelectElement;
-    expect(select.options.length).toBe(3);
+    const select = container.querySelector('#ai-model-select') as HTMLButtonElement;
+    expect(select).toBeTruthy();
+    fireEvent.click(select);
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+    fireEvent.keyDown(select, { key: 'Escape' });
 
     const form = container.querySelector('form') as HTMLFormElement;
     fireEvent.submit(form);
@@ -108,8 +111,11 @@ describe('AiSettingsPage', () => {
     await waitFor(() => {
       expect(container.querySelector('#ai-model-select')).toBeTruthy();
     });
-    const select = container.querySelector('#ai-model-select') as HTMLSelectElement;
-    expect(select.options.length).toBe(3);
+    const select = container.querySelector('#ai-model-select') as HTMLButtonElement;
+    expect(select).toBeTruthy();
+    fireEvent.click(select);
+    expect(screen.getAllByRole('option')).toHaveLength(3);
+    fireEvent.keyDown(select, { key: 'Escape' });
     expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(1);
     const urls = fetchMock.mock.calls.map((call) => String((call as unknown[])[0]));
     expect(urls.every((url) => url === 'https://api.deepseek.com/models')).toBe(true);

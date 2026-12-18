@@ -153,3 +153,14 @@
 ### 9.1 默认筛选（2026-12-18）
 - 官方词库区默认筛选为「已下载」（`officialScope='ready'`），不默认展示全部 81 本；用户可通过「未下载 / 全部」或搜索找到其他词书。
 - 空状态按原因显示：未下载时提示切换到「未下载 / 全部」；搜索无结果提示换关键词。
+
+## 10. 自绘表单控件（2026-12-18）
+
+- 页面中不再使用原生 `<select>` / `<input type="date">`；所有下拉框用 `apps/web/src/components/SelectMenu.tsx`，日期选择用 `DatePicker.tsx`，样式集中在 `apps/web/src/styles/controls.css`（在 `main.tsx` 最后引入）。
+- SelectMenu：切角触发器（`clip-path` 右下切角）+ 墨色/黄色 chevron 块；浮层 portal 到 body，固定定位，带 `// OPTIONS` 眉标、项编号（真实序号 01…）、当前项黄底墨字 + 对勾，其余项悬停/键盘焦点为 chip 底 + 墨线；`tone=dark` 用于顶栏词库切换（深色面板 + 黄当前项）；`compact` 用于顶栏/每页数量。支持方向键、Home/End、Enter/Space、Escape、Tab、首字母查找、点击外部/滚动/缩放关闭，`aria-activedescendant` combobox 语义。
+- DatePicker：复用切角触发器，显示日历图标 + ISO 日期 + chevron；portal 月历浮层，顶部 `// SELECT DATE` + `YYYY / MM` 大号数字月份、上/下月切角图标按钮（超出 min/max 禁用）；7 列周一开头月历格，选中日黄底墨字、今天浅黄底 + 黄色顶条（若同时选中则顶条变墨色）、禁用未来日灰化；底部「可选至」提示 + 今天按钮。支持方向键日/周、Home/End、PageUp/PageDown 月切换、Escape、点击外部关闭，日期按钮 roving tabindex。
+- 复选框/单选：全局 `input[type=checkbox]:not(.sr-only), input[type=radio]:not(.sr-only)` 使用 `appearance:none` + 18px 墨线方框；选中为墨色填充 + 纸色对勾（深色主题自动反转）；聚焦有墨色 2px 外框；禁用降透明度；紧凑列表内保留 16px 尺寸。原生标签/键盘/`checked` 语义不变。
+- 顶栏词库切换：`bank-switch` 使用 SelectMenu compact + dark；保持桌面 230px、≤900 190px、≤520 146px、≤390 124px 宽度收敛，避免挤出顶栏图标。
+- 设置页、AI 模型选择、自建词库每页数量均使用 SelectMenu；自定义词库/打印页/AI 识图复选框与打印 IPA 复选框自动继承自绘样式。
+- 验收：390/1440 截图检查下拉/深色面板/月历/复选框均无圆角投影，无横向溢出；`e2e/controls.spec.ts` 通过；AI 设置页单测更新为检查自定义 listbox 的 3 个选项。
+
