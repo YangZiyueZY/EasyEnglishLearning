@@ -126,13 +126,15 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
   const locked = stats.unknown >= stats.limit;
   const audioSettings = { audioSource: settings?.audioSource ?? 'auto', accent: settings?.accent ?? 'us' } as const;
 
-  async function handlePlay(word: Word) {
+  async function handlePlay(word: Word): Promise<boolean> {
     try {
       await playWordAudio(word.headword, audioSettings);
       setPlayed((prev) => new Set(prev).add(word.id));
+      return true;
     } catch (e) {
-      if (e instanceof PlaybackCancelledError) return;
+      if (e instanceof PlaybackCancelledError) return false;
       toast(messageOf(e, '发音播放失败'), 'warn');
+      return false;
     }
   }
 
@@ -183,7 +185,7 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
       <div className="screen-intro">
         <div>
           <div className="eyebrow">// 当前词库 · {snapshot.bankTitle}</div>
-          <p>点卡片先听读音，再点显示中文。认识的词标「认识」，之后不再出现；不认识的词标「不认识」，进入本轮待学，最多 45 个。</p>
+          <p>点卡片循环：第 1 次播放读音，第 2 次显示中文，第 3 次隐藏中文，第 4 次再次播放读音，之后重复。认识的词标「认识」，之后不再出现；不认识的词标「不认识」，进入本轮待学，最多 45 个。</p>
         </div>
       </div>
 
@@ -221,6 +223,7 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
               answer={item.decision}
               onPlay={() => handlePlay(item)}
               onReveal={() => setRevealed((prev) => new Set(prev).add(item.id))}
+              onHide={() => setRevealed((prev) => { const next = new Set(prev); next.delete(item.id); return next; })}
               onDictionary={() => onDictionary(item)}
               onAnswer={(v) => { if (v === 'known' || v === 'unknown') void decide(item.id, v); }}
               showAnswers
@@ -315,8 +318,8 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
     setDictError(null);
   }
 
-  async function handlePlay(word: SessionWord) {
-    if (audioBusy !== null) return;
+  async function handlePlay(word: SessionWord): Promise<boolean> {
+    if (audioBusy !== null) return false;
     setAudioBusy(word.id);
     try {
       await playWordAudio(word.headword, audioSettings);
@@ -329,10 +332,11 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
         });
         if (res.learnedOn) setDictError(null);
       }
+      return true;
     } catch (e) {
-      if (e instanceof PlaybackCancelledError) return;
+      if (e instanceof PlaybackCancelledError) return false;
       toast(messageOf(e, '发音或进度保存失败，请重试'), 'warn');
-      throw e;
+      return false;
     } finally { setAudioBusy(null); }
   }
 
@@ -368,7 +372,7 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
           <div className="eyebrow">// GROUP {String(currentGroup + 1).padStart(2, '0')} / {String(groups.length).padStart(2, '0')}</div>
           <h2>第 {currentGroup + 1} 组，共 {groups.length} 组</h2>
         </div>
-        <p>点卡片先听读音，再点显示中文；右侧「词典」看详细解释。本组 5 个词都听过才能进入下一组，每次进入一组都会重新随机顺序。</p>
+        <p>点卡片循环：播放读音 → 显示中文 → 隐藏中文 → 再次播放读音…；右侧「词典」看详细解释。本组 5 个词都听过才能进入下一组，每次进入一组都会重新随机顺序。</p>
       </div>
 
       <div className="progress-row">
@@ -389,6 +393,7 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
               heard={word.heard}
               onPlay={() => handlePlay(word)}
               onReveal={() => setRevealed((prev) => new Set(prev).add(word.id))}
+              onHide={() => setRevealed((prev) => { const next = new Set(prev); next.delete(word.id); return next; })}
               onDictionary={() => onDictionary(word)}
             />
           ))}
@@ -451,7 +456,7 @@ function TestingView({ snapshot, setSnapshot, refresh }: {
           <div className="eyebrow">// FINAL CHECK</div>
           <h2>这一轮学过的词，全部过一遍</h2>
         </div>
-        <p>每个词先听读音，再点卡片看中文；右侧「会」或「忘了」只能选一次。全部答完后完成测试，忘记的词只记录，不在这里重学。</p>
+        <p>每个词点卡片循环：播放读音 → 显示中文 → 隐藏中文；右侧「会」或「忘了」只能选一次。全部答完后完成测试，忘记的词只记录，不在这里重学。</p>
       </div>
       <QuizBoard
         words={snapshot.words}
@@ -459,7 +464,7 @@ function TestingView({ snapshot, setSnapshot, refresh }: {
         onAnswer={onAnswer}
         onComplete={onComplete}
         completeLabel="完成测试"
-        hints="点击卡片先听读音，再点显示中文；提交后本题答案不可修改。"
+        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；提交后本题答案不可修改。"
       />
     </>
   );

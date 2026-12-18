@@ -29,14 +29,15 @@ export function QuizBoard({ words, stats, onAnswer, onComplete, completeLabel, h
   const allAnswered = remaining <= 0 && stats.total > 0;
   const audioSettings = { audioSource: settings?.audioSource ?? 'auto', accent: settings?.accent ?? 'us' } as const;
 
-  async function handlePlay(word: SessionWord) {
+  async function handlePlay(word: SessionWord): Promise<boolean> {
     try {
       await playWordAudio(word.headword, audioSettings);
       setPlayed((prev) => new Set(prev).add(word.id));
+      return true;
     } catch (e) {
-      if (e instanceof PlaybackCancelledError) return;
+      if (e instanceof PlaybackCancelledError) return false;
       toast(e instanceof Error ? e.message : '发音播放失败', 'warn');
-      throw e;
+      return false;
     }
   }
 
@@ -77,6 +78,7 @@ export function QuizBoard({ words, stats, onAnswer, onComplete, completeLabel, h
             answer={word.answer}
             onPlay={() => handlePlay(word)}
             onReveal={() => setRevealed((prev) => new Set(prev).add(word.id))}
+            onHide={() => setRevealed((prev) => { const next = new Set(prev); next.delete(word.id); return next; })}
             onDictionary={() => setDictWord(word)}
             onAnswer={(v) => { if (v === 'known' || v === 'forgot') void handleAnswer(word.id, v); }}
             showAnswers

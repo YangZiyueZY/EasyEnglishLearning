@@ -97,7 +97,7 @@ export function ReviewSessionPage() {
         onAnswer={onAnswer}
         onComplete={onComplete}
         completeLabel="完成复习"
-        hints="点击卡片先听读音，再点显示中文；勾「会」或「忘了」，首次提交后不可修改。"
+        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；勾「会」或「忘了」，首次提交后不可修改。"
       />
     </div>
   );

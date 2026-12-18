@@ -20,6 +20,25 @@ test('注册 → 筛词 → 识词 → 学习测试报告 → 开始复习报告
   await expect(page).toHaveURL(/\/learn\/session\//);
   await page.waitForSelector('.screen-list .word-card');
 
+  // 单词卡片点击循环：播放读音 → 显示中文 → 隐藏中文 → 再次播放读音。
+  const cycleCard = page.locator('.screen-list .word-card').first();
+  const cycleBtn = cycleCard.locator('.word-card__word-btn');
+  await expect(cycleCard).toHaveAttribute('data-cycle-phase', 'audio');
+  await cycleBtn.click();
+  await expect(cycleCard).toHaveAttribute('data-cycle-phase', 'show', { timeout: 20000 });
+  await expect(cycleCard).not.toHaveClass(/is-revealed/);
+  await cycleBtn.click();
+  await expect(cycleCard).toHaveAttribute('data-cycle-phase', 'hide');
+  await expect(cycleCard).toHaveClass(/is-revealed/);
+  await expect(cycleCard.locator('.word-card__body')).toBeVisible();
+  await cycleBtn.click();
+  await expect(cycleCard).toHaveAttribute('data-cycle-phase', 'audio');
+  await expect(cycleCard).not.toHaveClass(/is-revealed/);
+  await expect(cycleCard.locator('.word-card__body')).toHaveCount(0);
+  await cycleBtn.click();
+  await expect(cycleCard).toHaveAttribute('data-cycle-phase', 'show', { timeout: 20000 });
+  await expect(cycleCard).not.toHaveClass(/is-revealed/);
+
   for (let n = 1; n <= 5; n++) {
     const card = page.locator('.screen-list .word-card:not(.is-known):not(.is-forgot)').first();
     await card.locator('.answer-btn--no').click();

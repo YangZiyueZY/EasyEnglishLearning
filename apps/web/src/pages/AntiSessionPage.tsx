@@ -138,7 +138,7 @@ export function AntiSessionPage() {
           <div className="eyebrow">// DUE TODAY</div>
           <h2>今天到期的词，全部过一遍</h2>
         </div>
-        <p>这些是今天到期的词，包含之前漏做累加进来的部分，同一个词只出现一次。点击卡片先听读音，再点显示中文；右侧勾「会」或「忘了」。全部答完后点「结束抗遗忘」，查看今天的报告。</p>
+        <p>这些是今天到期的词，包含之前漏做累加进来的部分，同一个词只出现一次。点击卡片循环：播放读音 → 显示中文 → 隐藏中文；右侧勾「会」或「忘了」。全部答完后点「结束抗遗忘」，查看今天的报告。</p>
       </div>
       <QuizBoard
         words={snapshot.words}
@@ -146,7 +146,7 @@ export function AntiSessionPage() {
         onAnswer={onAnswer}
         onComplete={onComplete}
         completeLabel="结束抗遗忘"
-        hints="点击卡片先听读音，再点显示中文；首次作答不可修改。忘记的词会进入报告与已忘记名单，排期继续。"
+        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；首次作答不可修改。忘记的词会进入报告与已忘记名单，排期继续。"
       />
     </div>
   );

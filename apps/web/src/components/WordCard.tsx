@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type MouseEvent } from 'react';
+import { useEffect, useState, type KeyboardEvent } from 'react';
 import type { Word } from '../api/types';
 import { Glyph } from './Glyph';
 
@@ -9,8 +9,10 @@ export interface WordCardProps {
   revealed: boolean;
   heard?: boolean;
   answer?: 'known' | 'forgot' | 'unknown' | null;
-  onPlay: () => Promise<void>;
+  /** Resolve true only when playback actually started; false keeps the cycle on "play". */
+  onPlay: () => Promise<boolean>;
   onReveal: () => void;
+  onHide?: () => void;
   onDictionary: () => void;
   onAnswer?: (value: 'known' | 'forgot' | 'unknown') => void;
   showAnswers?: boolean;
@@ -24,21 +26,39 @@ export interface WordCardProps {
 
 export function WordCard({
   word, index, played, revealed, heard, answer,
-  onPlay, onReveal, onDictionary, onAnswer,
+  onPlay, onReveal, onHide, onDictionary, onAnswer,
   showAnswers = false, answersDisabled = false, answerBusy = false,
   knownLabel = '认识', negativeLabel = '不认识', negativeValue = 'unknown', tag,
 }: WordCardProps) {
   const [loading, setLoading] = useState(false);
+  type CyclePhase = 'audio' | 'show' | 'hide';
+  const [phase, setPhase] = useState<CyclePhase>(() => revealed ? 'hide' : played ? 'show' : 'audio');
 
-  async function playOnly() {
+  // Parent-driven resets (undo, group switch, answer reset) restart the cycle.
+  // After our hide step the parent keeps played=true and revealed=false; keep
+  // the local "audio" phase so the next click plays instead of revealing again.
+  useEffect(() => {
+    if (revealed) setPhase('hide');
+    else if (!played) setPhase('audio');
+  }, [revealed, played]);
+
+  async function playThenAdvance() {
     if (loading) return;
     setLoading(true);
-    try { await onPlay(); } catch { /* parent surfaces the error */ } finally { setLoading(false); }
+    try {
+      const started = await onPlay();
+      if (started) setPhase('show');
+    } catch {
+      /* parent surfaces the error; stay on the play step for retry */
+    } finally { setLoading(false); }
   }
 
-  async function activate() {
-    if (!played) { await playOnly(); return; }
-    if (!revealed) onReveal();
+  async function activate(): Promise<void> {
+    if (loading) return;
+    if (phase === 'audio') { await playThenAdvance(); return; }
+    if (phase === 'show') { onReveal(); setPhase('hide'); return; }
+    onHide?.();
+    setPhase('audio');
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
@@ -46,17 +66,18 @@ export function WordCard({
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); void activate(); }
   }
 
-  async function onWordClick(e: MouseEvent) {
-    e.stopPropagation();
-    if (revealed) { await playOnly(); return; }
-    await activate();
-  }
-
   const stateClass = answer === 'known' ? 'is-known' : answer === 'forgot' || answer === 'unknown' ? 'is-forgot' : '';
-  const status = loading ? '正在加载读音' : revealed ? '已显示中文' : played ? '已播放读音，再点击显示中文' : '点击播放读音';
+  const status = loading ? '正在加载读音'
+    : phase === 'hide' ? '已显示中文，再点击隐藏中文'
+      : phase === 'show' ? '已播放读音，再点击显示中文'
+        : played ? '中文已隐藏，再点击播放读音' : '点击播放读音';
+  const actionLabel = phase === 'audio' ? '播放 ' + word.headword + ' 的发音'
+    : phase === 'show' ? '显示 ' + word.headword + ' 的中文'
+      : '隐藏 ' + word.headword + ' 的中文';
   return (
     <article
       className={`word-card ${stateClass} ${revealed ? 'is-revealed' : ''} ${played ? 'is-played' : ''}`}
+      data-cycle-phase={phase}
       onClick={() => void activate()}
       onKeyDown={onKeyDown}
       tabIndex={0}
@@ -72,7 +93,7 @@ export function WordCard({
       </header>
 
       <div className="word-card__head">
-        <button type="button" className={`word-card__word-btn ${loading ? 'is-loading' : ''}`} onClick={(e) => void onWordClick(e)} aria-label={`播放 ${word.headword} 的发音`}>
+        <button type="button" className={`word-card__word-btn ${loading ? 'is-loading' : ''}`} onClick={(e) => { e.stopPropagation(); void activate(); }} aria-label={actionLabel}>
           <span className="word-card__word">{word.headword}</span>
           <span className="word-card__audio" aria-hidden="true"><Glyph name="volume" size={18} /></span>
         </button>
@@ -101,7 +122,9 @@ export function WordCard({
         </div>
       )}
 
-      <span className="sr-only" role="status" aria-live="polite">{loading ? '正在加载读音' : played ? '已播放读音' : ''}</span>
+      <span className="sr-only" role="status" aria-live="polite">
+        {loading ? '正在加载读音' : phase === 'hide' ? '已显示中文' : phase === 'show' ? '已播放读音，可点击显示中文' : played ? '中文已隐藏，可点击再次播放读音' : ''}
+      </span>
 
       {showAnswers && (
         <div className="word-card__answers" onClick={(e) => e.stopPropagation()}>
