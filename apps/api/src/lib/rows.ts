@@ -8,12 +8,16 @@ export type SessionResult = 'known' | 'forgot';
 export type WordStatus = 'known' | 'to_learn' | 'learning' | 'learned';
 export type SessionWordSource = 'screened_unknown' | 'today' | 'weighted' | 'due';
 export type BankKind = 'official' | 'custom';
+export type UserRole = 'user' | 'admin';
 
 export interface UserRow {
   id: number;
   username: string;
   password_hash: string;
   timezone: string;
+  role: UserRole;
+  disabled_at: string | null;
+  last_login_at: string | null;
   created_at: string;
 }
 

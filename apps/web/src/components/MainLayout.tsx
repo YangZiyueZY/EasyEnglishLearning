@@ -1,5 +1,6 @@
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { useSite } from '../site/SiteContext';
 import { useToast } from './Toast';
 import { Glyph } from './Glyph';
 import { SelectMenu } from './SelectMenu';
@@ -12,9 +13,12 @@ const NAV = [
 ];
 
 export function MainLayout() {
-  const { settings, banks, updateSettings } = useAuth();
+  const { user, settings, banks, updateSettings } = useAuth();
+  const { site } = useSite();
   const toast = useToast();
   const navigate = useNavigate();
+  const siteName = site?.siteName?.trim() || '易学英语';
+  const announcement = site?.announcement?.trim() || '';
   // 只列可访问词库（已下载官方词库 + 当前用户自建词库）；当前词库不在列表时回退到第一本。
   const currentBankId = banks.some((b) => b.id === settings?.currentBankId)
     ? settings!.currentBankId
@@ -36,11 +40,11 @@ export function MainLayout() {
     <div className="app-shell">
       <header className="topbar">
         <div className="topbar__inner">
-          <button type="button" className="brand" onClick={() => navigate('/learn')} aria-label="返回学习首页">
+          <button type="button" className="brand" onClick={() => navigate('/learn')} aria-label={`返回${siteName}学习首页`}>
             <img className="brand__icon" src="/icon.svg" alt="" width={38} height={38} />
             <span className="brand__text">
               <span className="brand__en">EASILY ENGLISH</span>
-              <span className="brand__zh">易学英语</span>
+              <span className="brand__zh">{siteName}</span>
             </span>
           </button>
 
@@ -71,6 +75,11 @@ export function MainLayout() {
                 />
               </div>
             )}
+            {user?.role === 'admin' && (
+              <NavLink to="/admin" className={({ isActive }) => `icon-btn topbar__icon hide-mobile ${isActive ? 'is-active' : ''}`} aria-label="管理后台" title="管理后台">
+                <Glyph name="shield" size={19} />
+              </NavLink>
+            )}
             <NavLink to="/settings" className={({ isActive }) => `icon-btn topbar__icon ${isActive ? 'is-active' : ''}`} aria-label="设置" title="设置">
               <Glyph name="settings" size={19} />
             </NavLink>
@@ -80,6 +89,15 @@ export function MainLayout() {
           </div>
         </div>
       </header>
+
+      {announcement && (
+        <div className="site-announcement site-announcement--main" role="status">
+          <div className="site-announcement__inner">
+            <span className="eyebrow">// 公告 · NOTICE</span>
+            <p>{announcement}</p>
+          </div>
+        </div>
+      )}
 
       {banks.length === 0 && (
         <div className="setup-banner" role="status">

@@ -8,8 +8,8 @@ export const SOURCE_CHOICES: readonly SourceChoice[] = ['auto', 'iciba', 'baidu'
 export const ACCENT_CHOICES: readonly Accent[] = ['us', 'uk'];
 export const THEME_CHOICES: readonly Theme[] = ['light', 'dark'];
 
-export function mapUser(row: Pick<UserRow, 'id' | 'username' | 'timezone'>): UserApi {
-  return { id: row.id, username: row.username, timezone: row.timezone };
+export function mapUser(row: Pick<UserRow, 'id' | 'username' | 'timezone' | 'role'>): UserApi {
+  return { id: row.id, username: row.username, timezone: row.timezone, role: row.role };
 }
 
 export function mapSettings(row: SettingsRow): SettingsApi {

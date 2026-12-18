@@ -11,7 +11,8 @@
     "db:reset": "tsx src/db/reset.ts",
     "import:wordbooks": "tsx src/importer/cli.ts",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "admin:promote": "tsx src/db/promote-admin.ts"
   },
   "dependencies": {
     "@easily/shared": "workspace:*",

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } f
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { parseWordInputText } from '@easily/shared';
 import { useAuth } from '../auth/AuthContext';
+import { useSite } from '../site/SiteContext';
 import { api, ApiError } from '../api/client';
 import type { AddCustomWordsResult, CustomBankDetail, CustomBankImportFormat, CustomWord, CustomWordPatch, ImportCustomBankResult } from '../api/types';
 import { Glyph } from '../components/Glyph';
@@ -35,8 +36,11 @@ export function CustomWordbankPage() {
   const bankId = validId ? parsedId : 0;
 
   const { settings, banks, updateSettings, refresh } = useAuth();
+  const { site } = useSite();
   const toast = useToast();
   const navigate = useNavigate();
+  const customBanksEnabled = site?.features.customBanks !== false;
+  const aiImageEnabled = site?.features.aiImageRecognition !== false;
 
   const [detail, setDetail] = useState<CustomBankDetail | null>(null);
   const [loading, setLoading] = useState(true);
@@ -129,6 +133,7 @@ export function CustomWordbankPage() {
 
   // 拉取词库详情（q / limit / offset / 刷新）。
   useEffect(() => {
+    if (!customBanksEnabled) { setLoading(false); return; }
     if (!validId) { setLoading(false); setNotFound(true); return; }
     let cancelled = false;
     setListLoading(true);
@@ -154,7 +159,7 @@ export function CustomWordbankPage() {
         setListLoading(false);
       });
     return () => { cancelled = true; };
-  }, [validId, bankId, q, limit, offset, tick]);
+  }, [validId, bankId, q, limit, offset, tick, customBanksEnabled]);
 
   // 搜索 / 翻页后清空选择；数据刷新后剔除已不存在的选中项。
   useEffect(() => { setSelected(new Set()); }, [q, limit, offset]);
@@ -184,10 +189,10 @@ export function CustomWordbankPage() {
   // 有 pending 词时轮询补全状态（后台队列完成后自动更新）。
   const pendingEnrichment = detail?.pendingEnrichment ?? 0;
   useEffect(() => {
-    if (pendingEnrichment <= 0) return;
+    if (!customBanksEnabled || pendingEnrichment <= 0) return;
     const timer = window.setInterval(() => setTick((n) => n + 1), 5000);
     return () => window.clearInterval(timer);
-  }, [pendingEnrichment]);
+  }, [pendingEnrichment, customBanksEnabled]);
 
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected;
@@ -467,6 +472,20 @@ export function CustomWordbankPage() {
 
   /* ---------- 渲染 ---------- */
 
+  if (!customBanksEnabled) {
+    return (
+      <div className="page page--wordbooks">
+        <Link to="/wordbooks" className="wb-back"><Glyph name="arrow-left" size={16} /> 词库中心</Link>
+        <div className="panel empty-panel" role="status">
+          <div className="eyebrow">// FEATURE DISABLED</div>
+          <h2>自建词库功能已关闭</h2>
+          <p>站点管理员已在后台关闭“自建词库”功能，暂时不能查看或管理自建词库。官方词库与学习功能不受影响。</p>
+          <div className="empty-panel__actions"><Link to="/wordbooks" className="btn btn--primary">返回词库中心</Link></div>
+        </div>
+      </div>
+    );
+  }
+
   if (!validId) {
     return (
       <div className="page page--wordbooks">
@@ -575,7 +594,11 @@ export function CustomWordbankPage() {
       <section className="panel wb-panel" aria-labelledby="wb-add-title">
         <header className="panel__head">
           <div><div className="eyebrow">// ADD WORDS</div><h2 id="wb-add-title" className="panel__title">添加单词</h2></div>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={() => setImageOpen(true)}><Glyph name="image" size={16} /> 图片识图加词</button>
+          {aiImageEnabled ? (
+            <button type="button" className="btn btn--secondary btn--sm" onClick={() => setImageOpen(true)}><Glyph name="image" size={16} /> 图片识图加词</button>
+          ) : (
+            <span className="badge badge--quiet">AI 识图已关闭</span>
+          )}
         </header>
         <div className="wb-add__body">
           <label className="field">
@@ -590,6 +613,9 @@ export function CustomWordbankPage() {
             />
             <span className="field__hint">每行一个单词，也可用逗号、分号或空格分隔；多个词会分别识别，只接受英文单词（可含连字符或撇号），数字等非英文内容会被忽略。单次最多 {MAX_ADD_WORDS} 个，库中已存在的词自动跳过。</span>
           </label>
+          {!aiImageEnabled && (
+            <p className="field__hint">图片识图功能已被站点管理员关闭；可改用文本添加、导入或导出。浏览器本地已有的 AI 配置不会被删除。</p>
+          )}
           {text.trim() !== '' && (
             <div className="wb-preview" aria-live="polite">
               <div className="wb-preview__stats">
@@ -803,19 +829,21 @@ export function CustomWordbankPage() {
               <>
                 <Glyph name="book" size={22} />
                 <strong>这个词库还没有单词</strong>
-                <p>在上方粘贴单词列表，或使用图片识图、导入 JSON / CSV 词表。</p>
+                <p>{aiImageEnabled ? '在上方粘贴单词列表，或使用图片识图、导入 JSON / CSV 词表。' : '在上方粘贴单词列表，或导入 JSON / CSV 词表。'}</p>
               </>
             )}
           </div>
         )}
       </section>
 
-      <ImageExtractDialog
-        open={imageOpen}
-        onClose={() => setImageOpen(false)}
-        onAddWords={handleAddFromImage}
-        existingWords={existingWords}
-      />
+      {aiImageEnabled && (
+        <ImageExtractDialog
+          open={imageOpen}
+          onClose={() => setImageOpen(false)}
+          onAddWords={handleAddFromImage}
+          existingWords={existingWords}
+        />
+      )}
 
       <Modal
         open={editBankOpen}

@@ -38,8 +38,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setBanks(data.banks);
       applyTheme(data.settings.theme);
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) {
+      // 维护模式下 /api/auth/me 对未登录/普通用户返回 503 MAINTENANCE_MODE：
+      // 按未登录处理，让 App 展示维护页、RequireAdmin 跳转 /admin/login，而不是误报“无法连接服务”。
+      if (e instanceof ApiError && (e.status === 401 || e.code === 'MAINTENANCE_MODE')) {
         setUser(null); setSettings(null); setBanks([]);
+        setBootError(null);
       } else {
         setBootError(e instanceof Error ? e.message : '无法连接服务器');
       }

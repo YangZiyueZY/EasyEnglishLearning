@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { Glyph } from '../components/Glyph';
 import { SelectMenu } from '../components/SelectMenu';
 import { useToast } from '../components/Toast';
+import { useSite } from '../site/SiteContext';
 import {
   AI_CONFIG_STORAGE_KEY,
   PROVIDER_IDS,
@@ -129,6 +130,8 @@ function formatSavedAt(iso: string | undefined): string {
 
 export function AiSettingsPage() {
   const toast = useToast();
+  const { site } = useSite();
+  const aiImageEnabled = site?.features.aiImageRecognition !== false;
   const [saved, setSaved] = useState<AiConfig>(() => readAiConfig());
   const [working, setWorking] = useState<AiConfig>(() => buildWorking(readAiConfig()));
   const [showKey, setShowKey] = useState(false);
@@ -373,6 +376,15 @@ export function AiSettingsPage() {
           </Link>
         </div>
       </header>
+
+      {!aiImageEnabled && (
+        <div className="callout callout--warn admin-feature-notice" role="status">
+          <div>
+            <div className="eyebrow">// FEATURE DISABLED</div>
+            <p>站点管理员已在后台关闭 AI 识图功能。你仍可查看、修改或清除保存在此浏览器的 AI 配置，但“图片识词”入口在主站中不可用；重新开启后即可继续使用。</p>
+          </div>
+        </div>
+      )}
 
       <div className="ai-settings-grid">
         <section className="panel ai-panel ai-form-panel" aria-labelledby="ai-provider-title">

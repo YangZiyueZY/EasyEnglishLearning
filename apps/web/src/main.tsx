@@ -10,9 +10,11 @@ import './styles/app.css';
 import './styles/refine.css';
 import './styles/wordbooks.css';
 import './styles/controls.css';
+import './styles/admin.css';
 import { App } from './App';
 import { AuthProvider } from './auth/AuthContext';
 import { ToastProvider } from './components/Toast';
+import { SiteProvider } from './site/SiteContext';
 
 const root = document.getElementById('root');
 if (!root) throw new Error('Root element missing');
@@ -21,9 +23,11 @@ createRoot(root).render(
   <StrictMode>
     <BrowserRouter>
       <ToastProvider>
-        <AuthProvider>
-          <App />
-        </AuthProvider>
+        <SiteProvider>
+          <AuthProvider>
+            <App />
+          </AuthProvider>
+        </SiteProvider>
       </ToastProvider>
     </BrowserRouter>
   </StrictMode>,

@@ -25,7 +25,7 @@ export function createAuthSession(db: DB, userId: number, now: Date): { token: s
 
 export function findUserBySessionToken(db: DB, token: string, nowIso: string): UserRow | null {
   const row = db.prepare(
-    `SELECT u.id AS id, u.username AS username, u.password_hash AS password_hash, u.timezone AS timezone, u.created_at AS created_at
+    `SELECT u.*
      FROM auth_sessions s JOIN users u ON u.id = s.user_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
   ).get(hashSessionToken(token), nowIso) as UserRow | undefined;

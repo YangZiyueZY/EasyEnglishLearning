@@ -78,6 +78,9 @@ export function ProfilePage() {
           <p className="page-heading__desc">当前词库：{home.bank.title} · 共 {stats.total} 词。学习记录会随账号同步。</p>
         </div>
         <div className="page-heading__actions">
+          {user?.role === 'admin' && (
+            <button type="button" className="btn btn--secondary" onClick={() => navigate('/admin')}><Glyph name="shield" size={16} /> 管理后台</button>
+          )}
           <button type="button" className="btn btn--secondary" onClick={() => navigate('/print?date=' + home.today + '&ipa=1')}><Glyph name="printer" size={16} /> 打印单词</button>
           <button type="button" className="btn btn--ghost hide-mobile" onClick={() => navigate('/settings')}><Glyph name="settings" size={16} /> 设置</button>
         </div>
@@ -215,6 +218,9 @@ export function ProfilePage() {
               <div><dt>抗遗忘</dt><dd>{home.anti.status === 'done' ? '今日已完成' : home.anti.dueCount > 0 ? '今日待复习 ' + home.anti.dueCount + ' 词' : '今日无到期词'}</dd></div>
             </dl>
             <button type="button" className="btn btn--ghost" onClick={() => navigate('/settings')}><Glyph name="settings" size={16} /> 设置与数据源</button>
+            {user?.role === 'admin' && (
+              <button type="button" className="btn btn--ghost" onClick={() => navigate('/admin')}><Glyph name="shield" size={16} /> 管理后台</button>
+            )}
           </section>
         </aside>
       </div>

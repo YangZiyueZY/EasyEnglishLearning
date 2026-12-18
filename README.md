@@ -23,7 +23,7 @@ pnpm db:seed       # 建表 + 导入 3 本预置词库（幂等，约 10 秒）�
 pnpm dev           # API: 3101 + Web: 5173（Vite 代理 /api）
 ```
 
-打开 <http://localhost:5173>，注册第一个账号即可使用。第一个注册用户始终可注册；`ALLOW_REGISTRATION=false` 时关闭公开注册，`INVITE_CODE` 非空时注册需邀请码。
+打开 <http://localhost:5173>，注册第一个账号即可使用。管理后台需要一个 Admin 账号：先注册普通账号，再执行 `pnpm admin:promote <用户名>` 将其设为 Admin，然后从 `/admin/login` 登录（当前本机数据库已将 `KingDove` 设为 Admin）。另外：`ALLOW_REGISTRATION` / `INVITE_CODE` / `DEFAULT_TIMEZONE` 只在首次初始化站点设置时作为默认值，之后以管理后台的「网站设置」为准。
 
 ### 局域网访问（生产构建）
 
@@ -38,7 +38,7 @@ hostname -I
 ```
 
 - 如果需要修改默认端口：`HOST=0.0.0.0 PORT=3101 pnpm start:lan`。
-- 默认允许注册（同一局域网内拿到地址的人都能注册账号）；自己注册完成后，可以用 `ALLOW_REGISTRATION=false pnpm start:lan` 关闭公开注册（已有账号仍可登录）。
+- 默认允许注册（同一局域网内拿到地址的人都能注册账号）；自己注册完成后，可登录管理后台 `/admin/login` 在「网站设置」关闭公开注册，或在首次初始化前用 `ALLOW_REGISTRATION=false pnpm start:lan`（已有账号仍可登录）。
 - 如果其他设备打不开，请检查本机防火墙是否放行 3101/tcp，以及路由器是否开启了 AP 隔离。
 
 生产构建 / 本地单进程运行：
@@ -56,12 +56,13 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 | `pnpm start:lan` | 生产模式启动并监听 `0.0.0.0`，供局域网其他设备访问 |
 | `pnpm db:reset` | 清空 data/ 下数据库并重新建表（会丢失账号和学习记录） |
 | `pnpm import:wordbooks` | 只导入词库（幂等） |
+| `pnpm admin:promote <username>` | 将已有用户设为 Admin（用于首次启用管理后台） |
 | `pnpm test` | 运行 shared + api 测试（API 测试较慢，约 2–3 分钟） |
 | `pnpm test:domain` / `pnpm test:api` | 分开运行 |
 | `pnpm typecheck` | 三个 workspace 的类型检查 |
 | `pnpm e2e` | Playwright 端到端（需 API 已启动 + 已构建前端；见 e2e/README.md） |
 
-环境变量见 `.env.example`：`PORT`、`HOST`、`DATABASE_PATH`、`APP_ORIGIN`、`ALLOW_REGISTRATION`、`INVITE_CODE`、`DEFAULT_TIMEZONE`、`CHROMIUM_PATH`、`WORD_BOOK_MANIFEST_URL`、`WORD_BOOK_RAW_BASE`、`WORD_BOOK_MANIFEST_TTL_MS`、`WORD_BOOK_DOWNLOAD_TIMEOUT_MS` 等。AI 提供商/API Key **不是**服务端环境变量，只存在用户浏览器；所有服务端配置放 `.env`，不要提交。
+环境变量见 `.env.example`：`PORT`、`HOST`、`DATABASE_PATH`、`APP_ORIGIN`、`ALLOW_REGISTRATION`、`INVITE_CODE`、`DEFAULT_TIMEZONE`、`CHROMIUM_PATH`、`WORD_BOOK_MANIFEST_URL`、`WORD_BOOK_RAW_BASE`、`WORD_BOOK_MANIFEST_TTL_MS`、`WORD_BOOK_DOWNLOAD_TIMEOUT_MS` 等。其中注册/邀请码/默认时区是站点设置首次初始化时的默认值，运行时由管理后台「网站设置」管理。AI 提供商/API Key **不是**服务端环境变量，只存在用户浏览器；所有服务端配置放 `.env`，不要提交。
 
 ## 界面与图标
 
@@ -94,6 +95,19 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 - 抗遗忘月历：计划 / 今日待复习 / 逾期 / 已完成 / 补做 / 无任务与真实数量。
 - 打印设置 + A4 预览：按首次听音日取词，每行 3 组 × 每组 5 词（左英右中，可选音标），每页最多 24 组 / 120 词；直接下载 PDF 或浏览器打印。
 - 设置：发音源、释义源、口音（美/英）、主题（浅/深）；账号退出。
+
+## 管理后台（仅 Admin 账号）
+
+- 入口：**独立页面 `/admin/login`**，只接受 `role=admin` 且未被禁用的账号；普通账号在 `/login` 正常学习，访问 `/admin` 会看到无权访问页。管理员也可以继续使用主站。
+- 首次启用：注册一个普通账号后执行 `pnpm admin:promote <用户名>`，再打开 `/admin/login`。当前本机数据库已将 `KingDove` 设为 Admin；管理后台里还可以创建其他管理员/普通账号、提升/降级角色。
+- 账号管理（`/admin/users`）：用户列表/搜索/分页/学习概览（已背、已认识、在学、学习会话数、自建词库数、活跃会话）；创建账号、编辑用户名/时区/角色、重置密码、启用/禁用、强制下线、删除账号。保护：不能删除、禁用、降级或强制下线当前登录的自己；至少保留一个启用状态的管理员；禁用与删除会撤销该用户的全部会话。
+- 网站设置（`/admin/settings`）：站点名称/副标题、全站公告、开放注册、邀请码、维护模式、新用户默认主题、默认时区、自建词库功能开关、AI 识图功能开关。
+  - 维护模式开启后：普通用户与未登录访客的 API 请求返回 `503 MAINTENANCE_MODE`，前端显示维护页；管理员仍可登录后台和主站。关闭后恢复正常。
+  - 关闭注册时已有账号仍可登录；邀请码非空时新注册必须填写。新用户按默认主题/时区初始化。
+  - 关闭自建词库后其管理 API 返回 `403 FEATURE_DISABLED`，前端隐藏入口；关闭 AI 识图后前端隐藏/禁用识图入口（AI Key 本来就只保存在浏览器）。
+- API：`/api/admin/*`（除 `/api/admin/login` 外均要求 Admin 会话；普通账号 403 `ADMIN_REQUIRED`）、公开 `GET /api/site`（站点名/公告/注册开放/维护模式/功能开关，不泄露邀请码）。
+- 安全约定：Admin 登录与普通登录共用 HttpOnly session cookie，但独立登录接口只接受管理员；所有写操作带 CSRF 头；密码继续使用 scrypt 哈希；管理后台不提供查看密码。
+- 更细的接口、数据模型与验收见 [长期记忆/管理后台设计.md](长期记忆/管理后台设计.md)。
 
 ## 词库中心、自建词库与 AI 识图
 
@@ -163,7 +177,7 @@ e2e            Playwright 端到端测试
 - 领域：56 个 Vitest 测试（`packages/shared/tests`，含单词列表解析）。
 - 前端单元：63 个 Vitest 测试（`apps/web/src/ai/__tests__`，配置存储、7 类提供商、模型/识图响应解析、图片压缩、AI 设置页与图片弹窗冒烟；全部 mock fetch）。
 - 后端：141 个 Vitest 测试（API、状态机、数据源解析、manifest v2、官方词库下载/校验/缓存/版本更新、自建词库 CRUD/权限/导入导出/补全、PDF、静态托管），使用 Fastify inject + 临时 SQLite；Chromium PDF 测试较重，系统高负载时可能偶发 `Printing failed`，单独重跑可通过。
-- 端到端：Playwright 4 条真实浏览器流程（注册→学习→测试报告→复习报告；个人主页 + PDF 下载；词库中心→新建自建词库→文本加词→导出 JSON；自绘下拉框/日期选择器/复选框），需先启动 API 并构建前端。
+- 端到端：Playwright 5 条真实浏览器流程（注册→学习→测试报告→复习报告；个人主页 + PDF 下载；词库中心→新建自建词库→文本加词→导出 JSON；自绘下拉框/日期选择器/复选框；管理后台：普通账号被拒、Admin 登录、账号生命周期、站点设置生效），需先启动 API 并构建前端；管理后台用例需要 `E2E_ADMIN_USERNAME` / `E2E_ADMIN_PASSWORD`（未提供时跳过）。
 - 手动验收记录见 [长期记忆/开发进度.md](长期记忆/开发进度.md)。
 
 ## 字体与素材

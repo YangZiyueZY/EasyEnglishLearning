@@ -55,6 +55,15 @@ export const ERROR_MESSAGES: Record<string, string> = {
   IMPORT_TOO_LARGE: '导入内容过大',
   PDF_UNAVAILABLE: 'PDF 服务暂不可用',
   INTERNAL_ERROR: '服务器内部错误',
+  ADMIN_REQUIRED: '仅管理员账号可执行该操作',
+  ACCOUNT_DISABLED: '账号已被禁用，请联系管理员',
+  MAINTENANCE_MODE: '站点正在维护中，请稍后再试',
+  FEATURE_DISABLED: '该功能已关闭',
+  USER_NOT_FOUND: '用户不存在',
+  SELF_PROTECTED: '不能对当前登录的管理员账号执行该操作',
+  LAST_ADMIN_REQUIRED: '至少需要保留一个可用的管理员账号',
+  INVALID_TIMEZONE: '时区无效',
+  USERNAME_TAKEN: '用户名已被占用',
 };
 
 export function appError(status: number, code: string, message?: string, details?: unknown): AppError {

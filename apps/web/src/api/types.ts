@@ -2,7 +2,8 @@ export type SourceChoice = 'auto' | 'iciba' | 'baidu' | 'youdao';
 export type Accent = 'us' | 'uk';
 export type Theme = 'light' | 'dark';
 
-export interface User { id: number; username: string; timezone: string; }
+export type UserRole = 'user' | 'admin';
+export interface User { id: number; username: string; timezone: string; role: UserRole; }
 export interface Settings {
   currentBankId: number | null;
   audioSource: SourceChoice;
@@ -178,3 +179,99 @@ export interface BatchDeleteWordsResult { deleted: number; }
 export interface EnrichCustomBankResult { queued: number; }
 export type CustomBankImportFormat = 'json' | 'csv' | 'text';
 export type CustomBankExportFormat = 'json' | 'csv';
+
+/* ---------- 站点配置（公开） ---------- */
+export interface PublicSiteFeatures {
+  customBanks: boolean;
+  aiImageRecognition: boolean;
+}
+export interface PublicSite {
+  siteName: string;
+  siteSubtitle: string;
+  announcement: string;
+  registrationOpen: boolean;
+  inviteRequired: boolean;
+  maintenanceMode: boolean;
+  defaultTheme: Theme;
+  features: PublicSiteFeatures;
+  updatedAt: string;
+}
+
+/* ---------- 管理后台 ---------- */
+export interface AdminUser {
+  id: number;
+  username: string;
+  role: UserRole;
+  disabled: boolean;
+  disabledAt: string | null;
+  timezone: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+  currentBankId: number | null;
+  learnedCount: number;
+  knownCount: number;
+  learningCount: number;
+  customBankCount: number;
+  activeSessionCount: number;
+  studySessionCount: number;
+}
+export interface AdminOverview {
+  users: { total: number; admins: number; enabledAdmins: number; disabled: number };
+  learning: { learnedWords: number; studySessions: number };
+  banks: { official: number; custom: number };
+  catalog: { total: number; ready: number; idle: number; failed: number; downloading: number };
+  activeSessions: number;
+  recentUsers: AdminUser[];
+  site: {
+    siteName: string;
+    maintenanceMode: boolean;
+    registrationEnabled: boolean;
+    customBanksEnabled: boolean;
+    aiImageEnabled: boolean;
+  };
+}
+export type AdminRoleFilter = '' | 'user' | 'admin';
+export type AdminStatusFilter = '' | 'enabled' | 'disabled';
+export interface AdminUserListQuery {
+  q?: string;
+  role?: AdminRoleFilter;
+  status?: AdminStatusFilter;
+  page?: number;
+  limit?: number;
+}
+export interface AdminUserListResponse {
+  users: AdminUser[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  summary: { totalUsers: number; admins: number; disabledUsers: number };
+  filters: { q: string; role: AdminRoleFilter; status: AdminStatusFilter };
+}
+export interface AdminUserCreateInput {
+  username: string;
+  password: string;
+  role?: UserRole;
+  timezone?: string;
+  disabled?: boolean;
+}
+export interface AdminUserPatch {
+  username?: string;
+  timezone?: string;
+  role?: UserRole;
+  disabled?: boolean;
+}
+export interface AdminSiteSettings {
+  siteName: string;
+  siteSubtitle: string;
+  announcement: string;
+  registrationEnabled: boolean;
+  inviteCode: string;
+  maintenanceMode: boolean;
+  defaultTheme: Theme;
+  defaultTimezone: string;
+  customBanksEnabled: boolean;
+  aiImageEnabled: boolean;
+  updatedAt: string;
+}
+export type AdminSiteSettingsPatch = Partial<Omit<AdminSiteSettings, 'updatedAt'>>;

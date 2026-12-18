@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
+import { useSite } from '../site/SiteContext';
 import { api } from '../api/client';
 import type { Bank, WordbookCatalogItem, WordbookListResponse } from '../api/types';
 import { Glyph } from '../components/Glyph';
@@ -37,8 +38,11 @@ function versionLabel(version: string | null): string {
 
 export function WordbooksPage() {
   const { settings, banks, updateSettings, refresh } = useAuth();
+  const { site } = useSite();
   const toast = useToast();
   const navigate = useNavigate();
+  const customBanksEnabled = site?.features.customBanks !== false;
+  const aiImageEnabled = site?.features.aiImageRecognition !== false;
 
   const [data, setData] = useState<WordbookListResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -88,6 +92,7 @@ export function WordbooksPage() {
   }, [hasDownloading]);
 
   function openCreate() {
+    if (!customBanksEnabled) return;
     setCreateTitle('');
     setCreateDesc('');
     setCreateError(null);
@@ -139,6 +144,7 @@ export function WordbooksPage() {
   }
 
   async function handleSetCurrentCustom(bank: Bank) {
+    if (!customBanksEnabled) return;
     if (busyBankId !== null) return;
     setBusyBankId(bank.id);
     try {
@@ -152,6 +158,7 @@ export function WordbooksPage() {
   }
 
   async function handleCreate() {
+    if (!customBanksEnabled) return;
     if (creating) return;
     const title = createTitle.trim();
     if (title.length < 1 || title.length > 80) { setCreateError('词库名称需为 1–80 个字符'); return; }
@@ -193,7 +200,9 @@ export function WordbooksPage() {
           <p className="page-heading__desc">下载官方词库，或创建自己的词库：文本加词、图片识图、导入导出与释义补全。</p>
         </div>
         <div className="page-heading__actions">
-          <button type="button" className="btn btn--primary" onClick={openCreate}><Glyph name="plus" size={17} /> 新建词库</button>
+          {customBanksEnabled && (
+            <button type="button" className="btn btn--primary" onClick={openCreate}><Glyph name="plus" size={17} /> 新建词库</button>
+          )}
         </div>
       </header>
 
@@ -346,11 +355,23 @@ export function WordbooksPage() {
               <div>
                 <div className="eyebrow">// MY WORDBANKS</div>
                 <h2 id="wb-custom-title" className="wb-section__title">我的词库</h2>
-                <p className="wb-section__desc">自建词库保存在你的账号下，只有你能看到。已创建 {customCount} 个（上限 50）。</p>
+                <p className="wb-section__desc">
+                  {customBanksEnabled
+                    ? `自建词库保存在你的账号下，只有你能看到。已创建 ${customCount} 个（上限 50）。`
+                    : '自建词库功能已被站点管理员关闭；已有词库数据保留，重新开启后可继续使用。'}
+                </p>
               </div>
-              <button type="button" className="btn btn--secondary btn--sm" onClick={openCreate}><Glyph name="plus" size={16} /> 新建词库</button>
+              {customBanksEnabled && (
+                <button type="button" className="btn btn--secondary btn--sm" onClick={openCreate}><Glyph name="plus" size={16} /> 新建词库</button>
+              )}
             </div>
-            {data.customBanks.length === 0 ? (
+            {!customBanksEnabled ? (
+              <div className="wb-empty" role="status">
+                <Glyph name="book" size={22} />
+                <strong>自建词库功能已关闭</strong>
+                <p>站点管理员已在后台关闭“自建词库”功能。现在不能新建、管理或切换自建词库；官方词库仍可正常使用。如属误操作，请联系管理员在「网站设置 → 功能开关」中重新开启。</p>
+              </div>
+            ) : data.customBanks.length === 0 ? (
               <div className="wb-empty">
                 <Glyph name="book" size={22} />
                 <strong>还没有自建词库</strong>
@@ -390,7 +411,17 @@ export function WordbooksPage() {
             )}
           </section>
 
-          <AiConfigCard />
+          {aiImageEnabled ? (
+            <AiConfigCard />
+          ) : (
+            <section className="panel wb-ai" aria-labelledby="wb-ai-off-title">
+              <header className="panel__head">
+                <div><div className="eyebrow">// AI IMAGE EXTRACTION</div><h2 id="wb-ai-off-title" className="panel__title">AI 识图设置</h2></div>
+                <span className="badge badge--quiet">已关闭</span>
+              </header>
+              <p className="wb-ai__empty">站点管理员已关闭 AI 识图功能，相关入口暂不可用。浏览器本地已有的 AI 配置不会被删除，重新开启后即可继续使用。</p>
+            </section>
+          )}
         </>
       )}
 

@@ -6,6 +6,9 @@ CREATE TABLE IF NOT EXISTS users (
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT NOT NULL,
   timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+  role TEXT NOT NULL DEFAULT 'user' CHECK(role IN ('user','admin')),
+  disabled_at TEXT,
+  last_login_at TEXT,
   created_at TEXT NOT NULL
 );
 
@@ -16,6 +19,21 @@ CREATE TABLE IF NOT EXISTS auth_sessions (
   expires_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user ON auth_sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS site_settings (
+  id INTEGER PRIMARY KEY CHECK(id = 1),
+  site_name TEXT NOT NULL DEFAULT '易学英语',
+  site_subtitle TEXT NOT NULL DEFAULT '单词背诵系统',
+  announcement TEXT NOT NULL DEFAULT '',
+  registration_enabled INTEGER NOT NULL DEFAULT 1 CHECK(registration_enabled IN (0, 1)),
+  invite_code TEXT NOT NULL DEFAULT '',
+  maintenance_mode INTEGER NOT NULL DEFAULT 0 CHECK(maintenance_mode IN (0, 1)),
+  default_theme TEXT NOT NULL DEFAULT 'light' CHECK(default_theme IN ('light', 'dark')),
+  default_timezone TEXT NOT NULL DEFAULT 'Asia/Shanghai',
+  custom_banks_enabled INTEGER NOT NULL DEFAULT 1 CHECK(custom_banks_enabled IN (0, 1)),
+  ai_image_enabled INTEGER NOT NULL DEFAULT 1 CHECK(ai_image_enabled IN (0, 1)),
+  updated_at TEXT NOT NULL DEFAULT ''
+);
 
 CREATE TABLE IF NOT EXISTS banks (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

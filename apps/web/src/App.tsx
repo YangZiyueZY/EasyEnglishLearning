@@ -1,5 +1,6 @@
-import { Navigate, Route, Routes, Link } from 'react-router-dom';
-import { RequireAuth } from './auth/AuthContext';
+import { Navigate, Route, Routes, Link, useLocation } from 'react-router-dom';
+import { RequireAuth, useAuth } from './auth/AuthContext';
+import { useSite } from './site/SiteContext';
 import { MainLayout } from './components/MainLayout';
 import { LoginPage } from './pages/LoginPage';
 import { LearnHomePage } from './pages/LearnHomePage';
@@ -13,6 +14,13 @@ import { SettingsPage } from './pages/SettingsPage';
 import { WordbooksPage } from './pages/WordbooksPage';
 import { CustomWordbankPage } from './pages/CustomWordbankPage';
 import { AiSettingsPage } from './pages/AiSettingsPage';
+import { MaintenancePage } from './pages/MaintenancePage';
+import { AdminLoginPage } from './pages/admin/AdminLoginPage';
+import { AdminOverviewPage } from './pages/admin/AdminOverviewPage';
+import { AdminUsersPage } from './pages/admin/AdminUsersPage';
+import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
+import { RequireAdmin } from './admin/RequireAdmin';
+import { AdminLayout } from './admin/AdminLayout';
 
 function NotFound() {
   return (
@@ -26,9 +34,36 @@ function NotFound() {
 }
 
 export function App() {
+  const location = useLocation();
+  const { user, loading: authLoading } = useAuth();
+  const { site, loading: siteLoading } = useSite();
+
+  // 站点配置尚未返回时先等待，避免维护模式/注册开关闪烁。
+  if (siteLoading && !site) {
+    return <div className="boot-screen"><div className="eyebrow">// LOADING</div><p>正在读取站点信息…</p></div>;
+  }
+
+  const isAdminPath = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
+  if (site?.maintenanceMode && !isAdminPath) {
+    if (authLoading) {
+      return <div className="boot-screen"><div className="eyebrow">// LOADING</div><p>正在确认账号权限…</p></div>;
+    }
+    if (user?.role !== 'admin') {
+      return <MaintenancePage site={site} />;
+    }
+  }
+
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
+      <Route path="/admin/login" element={<AdminLoginPage />} />
+      <Route element={<RequireAdmin />}>
+        <Route element={<AdminLayout />}>
+          <Route path="/admin" element={<AdminOverviewPage />} />
+          <Route path="/admin/users" element={<AdminUsersPage />} />
+          <Route path="/admin/settings" element={<AdminSettingsPage />} />
+        </Route>
+      </Route>
       <Route element={<RequireAuth />}>
         <Route element={<MainLayout />}>
           <Route path="/learn" element={<LearnHomePage />} />

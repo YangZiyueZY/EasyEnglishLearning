@@ -4,7 +4,8 @@ export type GlyphName =
   | 'check' | 'x' | 'play' | 'volume' | 'book' | 'settings' | 'sun' | 'moon'
   | 'arrow-left' | 'arrow-right' | 'chevron-left' | 'chevron-right' | 'shuffle'
   | 'calendar' | 'download' | 'printer' | 'user' | 'close' | 'refresh' | 'clock'
-  | 'library' | 'plus' | 'upload' | 'image' | 'trash' | 'edit' | 'search' | 'sparkles';
+  | 'library' | 'plus' | 'upload' | 'image' | 'trash' | 'edit' | 'search' | 'sparkles'
+  | 'shield' | 'users' | 'sliders' | 'grid' | 'log-out' | 'eye' | 'eye-off';
 
 const paths: Record<GlyphName, React.ReactNode> = {
   check: <path d="M4 12.5l5 5L20 6.5" />,
@@ -35,6 +36,13 @@ const paths: Record<GlyphName, React.ReactNode> = {
   edit: <><path d="M4 20l4.5-1L20 7.5 16.5 4 5 15.5 4 20z" /><path d="M13.5 7l3.5 3.5" /></>,
   search: <><circle cx="11" cy="11" r="6.5" /><path d="M16 16l4.5 4.5" /></>,
   sparkles: <><path d="M11 3l1.7 4.8L17.5 9.5l-4.8 1.7L11 16l-1.7-4.8L4.5 9.5l4.8-1.7L11 3z" /><path d="M18.5 14l.9 2.4 2.4.9-2.4.9-.9 2.4-.9-2.4-2.4-.9 2.4-.9.9-2.4z" /></>,
+  shield: <><path d="M12 3l8 3v5.5c0 4.4-3 7.9-8 9.5-5-1.6-8-5.1-8-9.5V6l8-3z" /><path d="M8.5 12l2.4 2.4 4.6-4.8" /></>,
+  users: <><circle cx="9" cy="8" r="3.2" /><path d="M3 20c0-3.3 2.7-5.2 6-5.2s6 1.9 6 5.2" /><path d="M16 4.8a3 3 0 010 5.8M17.5 15.2c2.1.6 3.5 2.2 3.5 4.8" /></>,
+  sliders: <><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1" /><circle cx="15" cy="6" r="2" /><circle cx="9" cy="12" r="2" /><circle cx="17" cy="18" r="2" /></>,
+  grid: <><rect x="3" y="3" width="7.5" height="7.5" /><rect x="13.5" y="3" width="7.5" height="7.5" /><rect x="3" y="13.5" width="7.5" height="7.5" /><rect x="13.5" y="13.5" width="7.5" height="7.5" /></>,
+  'log-out': <><path d="M10 4H4v16h6M14 8l4 4-4 4M8 12h10" /></>,
+  eye: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></>,
+  'eye-off': <><path d="M3 3l18 18M10.6 6A9.7 9.7 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a17.6 17.6 0 01-3.4 4.1M6.5 7.5A17 17 0 002.5 12S6 18.5 12 18.5c1.4 0 2.7-.3 3.9-.8" /><path d="M9.9 9.9a3 3 0 004.2 4.2" /></>,
 };
 
 export function Glyph({ name, size = 20, className, style }: { name: GlyphName; size?: number; className?: string; style?: CSSProperties }) {

@@ -22,7 +22,8 @@
     "test:api": "pnpm --filter @easily/api test",
     "typecheck": "pnpm -r --if-present typecheck",
     "e2e": "playwright test",
-    "start:lan": "HOST=0.0.0.0 pnpm --filter @easily/api start"
+    "start:lan": "HOST=0.0.0.0 pnpm --filter @easily/api start",
+    "admin:promote": "pnpm --filter @easily/api admin:promote"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",

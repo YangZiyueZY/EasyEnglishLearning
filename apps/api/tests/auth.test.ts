@@ -30,7 +30,7 @@ describe('health and auth', () => {
     const first = seedBank(h, { slug: 'b1', title: 'First', description: 'first bank', sortOrder: 1, words: makeWords(3, 'a') });
     const res = await call(h, 'POST', '/api/auth/register', { body: { username: 'alice_1', password: 'password123' } });
     expect(res.status).toBe(200);
-    expect(res.body.user).toEqual({ id: expect.any(Number), username: 'alice_1', timezone: 'Asia/Shanghai' });
+    expect(res.body.user).toEqual({ id: expect.any(Number), username: 'alice_1', timezone: 'Asia/Shanghai', role: 'user' });
     expect(res.body.settings).toEqual({
       currentBankId: first.bankId, audioSource: 'auto', explainSource: 'auto', accent: 'us', theme: 'light',
     });

@@ -15,8 +15,13 @@ import { registerSessionRoutes } from './routes/sessions.ts';
 import { registerDictionaryRoutes } from './routes/dictionary.ts';
 import { registerPrintRoutes } from './routes/print.ts';
 import { registerHealthRoutes } from './routes/health.ts';
+import { registerSiteRoutes } from './routes/site.ts';
+import { registerAdminRoutes } from './routes/admin.ts';
 import { registerWordbookRoutes } from './routes/wordbooks.ts';
 import { registerCustomBankRoutes } from './routes/customBanks.ts';
+import { getSessionToken } from './auth/guard.ts';
+import { findUserBySessionToken } from './auth/session.ts';
+import { ensureSiteSettings } from './services/site.ts';
 
 export interface BuildAppOptions {
   db?: DB;
@@ -42,6 +47,39 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
 
   await app.register(cookie);
 
+  // Maintenance mode: non-admin users are locked out of every API except the
+  // public site payload, health, logout, normal login (handler rejects
+  // non-admin while maintaining) and the /api/admin/* surface.
+  app.addHook('onRequest', async (request, reply) => {
+    const method = request.method.toUpperCase();
+    if (method === 'OPTIONS' || !request.url.startsWith('/api/')) return;
+    const pathOnly = request.url.split('?')[0] ?? '';
+    const allowedDuringMaintenance = pathOnly === '/api/health'
+      || pathOnly === '/api/site'
+      || pathOnly === '/api/auth/login'
+      || pathOnly === '/api/auth/logout'
+      || pathOnly.startsWith('/api/admin/');
+    if (allowedDuringMaintenance) return;
+    const nowIso = ctx.now().toISOString();
+    if (!ensureSiteSettings(db, nowIso).maintenanceMode) return;
+    const token = getSessionToken(request);
+    if (token) {
+      const user = findUserBySessionToken(db, token, nowIso);
+      if (user && user.role === 'admin' && !user.disabled_at) return;
+    }
+    return reply.code(503).send(errorBody('MAINTENANCE_MODE', ERROR_MESSAGES.MAINTENANCE_MODE ?? '站点正在维护中，请稍后再试'));
+  });
+
+  // Site feature switch: disabling custom wordbooks blocks their management API.
+  app.addHook('preHandler', async (request, reply) => {
+    const method = request.method.toUpperCase();
+    if (method === 'OPTIONS') return;
+    const pathOnly = request.url.split('?')[0] ?? '';
+    if (!pathOnly.startsWith('/api/custom-banks')) return;
+    if (ensureSiteSettings(db, ctx.now().toISOString()).customBanksEnabled) return;
+    return reply.code(403).send(errorBody('FEATURE_DISABLED', ERROR_MESSAGES.FEATURE_DISABLED ?? '该功能已关闭'));
+  });
+
   const distDir = config.webDistDir;
   let hasDist = false;
   try {
@@ -54,7 +92,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   }
 
   registerHealthRoutes(app, ctx);
+  registerSiteRoutes(app, ctx);
   registerAuthRoutes(app, ctx);
+  registerAdminRoutes(app, ctx);
   registerSettingsRoutes(app, ctx);
   registerBankRoutes(app, ctx);
   registerAntiRoutes(app, ctx);

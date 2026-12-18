@@ -1,11 +1,12 @@
 import type { Accent, SourceChoice } from '../providers/dictionary.ts';
-import type { BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, Theme, WordApi } from './rows.ts';
-export type { Accent, BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, SourceChoice, Theme, WordApi };
+import type { BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, Theme, UserRole, WordApi } from './rows.ts';
+export type { Accent, BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, SourceChoice, Theme, UserRole, WordApi };
 
 export interface UserApi {
   id: number;
   username: string;
   timezone: string;
+  role: UserRole;
 }
 
 export interface SettingsApi {

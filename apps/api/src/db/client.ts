@@ -48,6 +48,15 @@ export function migrateSchema(db: DB): void {
   if (!hasColumn(db, 'words', 'enriched_at')) {
     db.exec('ALTER TABLE words ADD COLUMN enriched_at TEXT');
   }
+  if (!hasColumn(db, 'users', 'role')) {
+    db.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+  }
+  if (!hasColumn(db, 'users', 'disabled_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN disabled_at TEXT');
+  }
+  if (!hasColumn(db, 'users', 'last_login_at')) {
+    db.exec('ALTER TABLE users ADD COLUMN last_login_at TEXT');
+  }
   // The base schema creates these tables; ensure indexes exist for older DBs too.
   db.exec('CREATE INDEX IF NOT EXISTS idx_banks_owner ON banks(owner_user_id, kind)');
   db.exec("CREATE INDEX IF NOT EXISTS idx_words_enrichment ON words(enrichment_status) WHERE enrichment_status != 'done'");

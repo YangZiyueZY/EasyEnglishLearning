@@ -5,6 +5,8 @@ import type {
   AddCustomWordsResult, BatchDeleteWordsResult, CustomBankDetail, CustomBankExportFormat, CustomBankImportFormat,
   CustomBankInput, CustomBankPatch, CustomWord, CustomWordInput, CustomWordPatch, DeleteCustomBankResult,
   EnrichCustomBankResult, ImportCustomBankResult, SelectCatalogResponse, WordbookListResponse,
+  PublicSite, User, AdminUser, AdminOverview, AdminUserListQuery, AdminUserListResponse,
+  AdminUserCreateInput, AdminUserPatch, AdminSiteSettings, AdminSiteSettingsPatch,
 } from './types';
 
 export class ApiError extends Error {
@@ -163,6 +165,38 @@ export const api = {
     downloadFile(`/api/custom-banks/${id}/export?format=${format}`),
   enrichCustomBank: (id: number) =>
     request<EnrichCustomBankResult>(`/api/custom-banks/${id}/enrich`, { method: 'POST', body: {} }),
+
+  /* ---------- 站点配置（公开） ---------- */
+  getSite: () => request<{ site: PublicSite }>('/api/site'),
+
+  /* ---------- 管理后台 ---------- */
+  adminLogin: (username: string, password: string) =>
+    request<{ user: User }>('/api/admin/login', { method: 'POST', body: { username, password } }),
+  adminOverview: () => request<AdminOverview>('/api/admin/overview'),
+  adminListUsers: (query: AdminUserListQuery = {}) => {
+    const q = new URLSearchParams();
+    if (query.q) q.set('q', query.q);
+    if (query.role) q.set('role', query.role);
+    if (query.status) q.set('status', query.status);
+    if (query.page !== undefined) q.set('page', String(query.page));
+    if (query.limit !== undefined) q.set('limit', String(query.limit));
+    const qs = q.toString();
+    return request<AdminUserListResponse>(`/api/admin/users${qs ? `?${qs}` : ''}`);
+  },
+  adminGetUser: (id: number) => request<{ user: AdminUser }>(`/api/admin/users/${id}`),
+  adminCreateUser: (input: AdminUserCreateInput) =>
+    request<{ user: AdminUser }>('/api/admin/users', { method: 'POST', body: input }),
+  adminUpdateUser: (id: number, patch: AdminUserPatch) =>
+    request<{ user: AdminUser }>(`/api/admin/users/${id}`, { method: 'PATCH', body: patch }),
+  adminResetPassword: (id: number, password: string) =>
+    request<{ ok: true; revokedSessions: number }>(`/api/admin/users/${id}/reset-password`, { method: 'POST', body: { password } }),
+  adminLogoutUser: (id: number) =>
+    request<{ ok: true; revokedSessions: number }>(`/api/admin/users/${id}/logout`, { method: 'POST', body: {} }),
+  adminDeleteUser: (id: number) =>
+    request<{ ok: true }>(`/api/admin/users/${id}`, { method: 'DELETE' }),
+  adminGetSettings: () => request<{ settings: AdminSiteSettings }>('/api/admin/settings'),
+  adminUpdateSettings: (patch: AdminSiteSettingsPatch) =>
+    request<{ settings: AdminSiteSettings }>('/api/admin/settings', { method: 'PATCH', body: patch }),
 };
 
 export type { Bank };
