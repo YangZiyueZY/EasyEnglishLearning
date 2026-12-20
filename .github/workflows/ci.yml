@@ -1,0 +1,134 @@
+name: CI
+
+# PR / manual checks only: typecheck, worker tests (workerd + D1/R2), web build + tests,
+# worker deploy dry-run (production + staging configs), migration SQL check.
+# This workflow never references Cloudflare or E2E secrets and never touches remote resources.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  typecheck:
+    name: Typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: "Typecheck (all packages: shared, api, web, worker)"
+        run: pnpm typecheck
+      - name: Domain tests (packages/shared)
+        run: pnpm test:domain
+
+  worker-tests:
+    name: Worker tests (workerd + D1/R2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Worker tests (vitest + @cloudflare/vitest-plugin, local D1/R2 bindings)
+        run: pnpm --filter @easily/worker test
+
+  web:
+    name: Web tests + build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Web unit tests
+        run: pnpm --filter @easily/web test
+      - name: Web build (tsc + vite)
+        run: pnpm --filter @easily/web build
+      - name: Check static asset headers file is in the build output
+        run: |
+          test -f apps/web/dist/_headers
+          grep -q '/assets/\*' apps/web/dist/_headers
+          grep -q 'immutable' apps/web/dist/_headers
+      - name: Upload web build for inspection
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist
+          path: apps/web/dist
+          if-no-files-found: error
+          retention-days: 3
+
+  worker-dry-run:
+    name: Worker deploy dry-run (no Cloudflare credentials)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Offline D1 migration SQL check
+        run: pnpm check:migrations
+      - name: Build web assets (needed by assets.directory)
+        run: pnpm --filter @easily/web build
+      - name: Wrangler deploy dry-run — production (top-level config)
+        run: pnpm --filter @easily/worker exec wrangler deploy --dry-run --env= --outdir /tmp/wrangler-dry-run-prod
+      - name: Wrangler deploy dry-run — staging (env.staging config)
+        run: pnpm --filter @easily/worker exec wrangler deploy --dry-run --env staging --outdir /tmp/wrangler-dry-run-staging

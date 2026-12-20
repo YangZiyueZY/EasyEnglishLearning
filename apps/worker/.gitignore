@@ -1,0 +1,6 @@
+# Wrangler local state (D1/R2/Queue local persistence) and local secrets.
+# Never commit .dev.vars; use .dev.vars.example for documented placeholders.
+.wrangler/
+.dev.vars
+.dev.vars.*
+!.dev.vars.example

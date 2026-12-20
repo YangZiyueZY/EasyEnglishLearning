@@ -1,0 +1,32 @@
+{
+  "name": "@easily/worker",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+ "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy --env=",
+    "deploy:staging": "wrangler deploy --env staging",
+    "deploy:dry-run": "wrangler deploy --dry-run --env= --outdir /tmp/worker-dry-run-prod",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "db:migrate:local": "wrangler d1 migrations apply DB --local",
+    "db:migrate:remote": "wrangler d1 migrations apply DB --remote --env=",
+    "db:migrate:staging": "wrangler d1 migrations apply DB --remote --env staging"
+ },
+  "dependencies": {
+    "@easily/shared": "workspace:*",
+    "hono": "^5.0.3",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.13.0",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/node": "^22.10.2",
+    "typescript": "^5.7.2",
+    "vitest": "^4.1.0",
+    "wrangler": "^4.176.0"
+  },
+  "license": "AGPL-3.0-only"
+}

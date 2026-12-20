@@ -1,0 +1,27 @@
+# Cloudflare Workers Static Assets response header rules.
+# Vite copies this file from apps/web/public/ to apps/web/dist/_headers on build.
+#
+# Rules are evaluated in UTF-8 byte order of the pattern (not file order); matching
+# rules are merged and repeated Cache-Control values conflict, so /assets/* detaches
+# the broad cache rule before setting its own.
+#
+# HTML / favicon / manifest / SPA fallback: always revalidate, so a new deploy is
+# picked up immediately. This also matches the Workers default.
+/*
+  Cache-Control: public, max-age=0, must-revalidate
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  X-Frame-Options: DENY
+
+# Vite emits content-hashed JS, CSS and font files under /assets/. Cache forever.
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+# PDF fonts are fetched by Browser Run from a public URL (not private R2).
+# The file names carry a version suffix, so immutable caching is safe; CORS is
+# required because the rendering document may have an opaque origin.
+/pdf-fonts/*
+  Cache-Control: public, max-age=31536000, immutable
+  Access-Control-Allow-Origin: *
+  Cross-Origin-Resource-Policy: cross-origin

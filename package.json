@@ -23,7 +23,17 @@
     "typecheck": "pnpm -r --if-present typecheck",
     "e2e": "playwright test",
     "start:lan": "HOST=0.0.0.0 pnpm --filter @easily/api start",
-    "admin:promote": "pnpm --filter @easily/api admin:promote"
+    "admin:promote": "pnpm --filter @easily/api admin:promote",
+    "dev:worker": "pnpm --filter @easily/worker dev",
+    "test:worker": "pnpm --filter @easily/worker test",
+    "typecheck:worker": "pnpm --filter @easily/worker typecheck",
+    "check:migrations": "node scripts/check-d1-migrations.mjs",
+    "build:worker:dry-run": "pnpm --filter @easily/web build && pnpm --filter @easily/worker deploy:dry-run",
+    "db:migrate:worker:local": "pnpm --filter @easily/worker db:migrate:local",
+    "migrate:export": "node scripts/export-sqlite-for-d1.mjs",
+    "migrate:import": "node scripts/import-sqlite-export-to-d1.mjs",
+    "r2:upload-wordbooks": "node scripts/upload-wordbooks-to-r2.mjs",
+    "wordbooks:trigger-import": "node scripts/trigger-wordbook-import.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.49.0",

@@ -127,7 +127,9 @@ export interface WordbookCatalogItem {
   sha256: string | null;
   fileSize: number | null;
   wordCount: number;
+  /** 后台任务状态；`downloading` 可能是新版本导入中，此时 bankId 非 null 的旧版本仍可正常选择。 */
   status: WordbookCatalogStatus;
+  /** 已入库的官方词库 id；非 null 即表示当前可用，不受后台更新状态阻塞。 */
   bankId: number | null;
   downloadedAt: string | null;
   lastError: string | null;
@@ -139,6 +141,7 @@ export interface WordbookListResponse {
   catalog: WordbookCatalogItem[];
   customBanks: Bank[];
 }
+/** select 只切换/返回当前可用词库，不会同步下载整本或启动后台导入。 */
 export interface SelectCatalogResponse { bank: Bank; catalog: WordbookCatalogItem; }
 
 export type EnrichmentStatus = 'pending' | 'done' | 'failed';

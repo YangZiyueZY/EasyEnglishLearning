@@ -1,0 +1,39 @@
+{
+  "name": "easy-english-test",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "easy-english-test"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "STORAGE",
+      "bucket_name": "easy-english-test"
+    }
+  ],
+  "vars": {
+    "COOKIE_SECURE": "false",
+    "DEFAULT_TIMEZONE": "Asia/Shanghai",
+    "ALLOW_REGISTRATION": "true",
+    "ENVIRONMENT": "test",
+    "LOGIN_MAX_FAILURES": "5",
+    "LOGIN_WINDOW_SECONDS": "900",
+    "LOGIN_LOCK_SECONDS": "900"
+  },
+  "ratelimits": [
+    {
+      "name": "AUTH_RATE_LIMIT",
+      "namespace_id": "1001",
+      "simple": {
+        "limit": 1000,
+        "period": 60
+      }
+    }
+  ]
+}

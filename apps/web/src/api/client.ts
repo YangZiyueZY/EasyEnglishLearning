@@ -24,6 +24,84 @@ export class ApiError extends Error {
 
 const MUTATING = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
+/** D1 Sessions API bookmark 头：Worker 在写请求后返回，前端在后续请求透明回传。 */
+export const D1_BOOKMARK_HEADER = 'x-ee-d1-bookmark';
+/** 只保存在当前标签页的 sessionStorage，不写入 URL、日志或缓存对象。 */
+export const D1_BOOKMARK_STORAGE_KEY = 'ee.d1.bookmark';
+const D1_BOOKMARK_MAX_LENGTH = 4096;
+
+function bookmarkStorage(): Storage | null {
+  try {
+    return typeof window === 'undefined' ? null : window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeBookmark(value: string | null | undefined): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > D1_BOOKMARK_MAX_LENGTH) return null;
+  // Header 值只接受可见 ASCII；坏值直接丢弃，避免污染后续请求头。
+  if (!/^[\x21-\x7e]+$/.test(trimmed)) return null;
+  return trimmed;
+}
+
+/** 读取最近一次响应保存的 D1 bookmark；无存储/无值时返回 null。 */
+export function getD1Bookmark(): string | null {
+  try {
+    return normalizeBookmark(bookmarkStorage()?.getItem(D1_BOOKMARK_STORAGE_KEY));
+  } catch {
+    return null;
+  }
+}
+
+/** 保存 D1 bookmark；空值、超长或存储不可写时静默忽略，不影响请求。 */
+export function saveD1Bookmark(value: string | null | undefined): void {
+  const bookmark = normalizeBookmark(value);
+  if (!bookmark) return;
+  try { bookmarkStorage()?.setItem(D1_BOOKMARK_STORAGE_KEY, bookmark); } catch { /* ignore */ }
+}
+
+/** 清除 D1 bookmark；登录/登出时调用，避免跨用户复用同一个会话书签。 */
+export function clearD1Bookmark(): void {
+  try { bookmarkStorage()?.removeItem(D1_BOOKMARK_STORAGE_KEY); } catch { /* ignore */ }
+}
+
+/** 只对同源请求透传 bookmark；第三方地址不携带。 */
+function isSameOrigin(path: string): boolean {
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(path) && !path.startsWith('//')) return true;
+  try {
+    if (typeof location === 'undefined') return false;
+    return new URL(path, location.href).origin === location.origin;
+  } catch {
+    return false;
+  }
+}
+
+function captureBookmark(res: Response): void {
+  try {
+    const headers = res?.headers;
+    if (!headers || typeof headers.get !== 'function') return;
+    saveD1Bookmark(headers.get(D1_BOOKMARK_HEADER));
+  } catch { /* ignore */ }
+}
+
+/**
+ * 统一 fetch：带上最近一次保存的 bookmark，并在响应到达时保存新 bookmark。
+ * 错误响应也会先保存再交给调用方解析，正常请求/下载/PDF 的返回与错误处理不变。
+ */
+async function fetchWithBookmark(path: string, init: RequestInit): Promise<Response> {
+  const headers = new Headers(init.headers);
+  if (isSameOrigin(path)) {
+    const bookmark = getD1Bookmark();
+    if (bookmark && !headers.has(D1_BOOKMARK_HEADER)) headers.set(D1_BOOKMARK_HEADER, bookmark);
+  }
+  const res = await fetch(path, { ...init, headers });
+  captureBookmark(res);
+  return res;
+}
+
 async function parseError(res: Response): Promise<ApiError> {
   let body: any = null;
   try { body = await res.json(); } catch { /* non-json */ }
@@ -41,7 +119,7 @@ async function request<T>(path: string, options: { method?: string; body?: unkno
   if (MUTATING.has(method)) headers['X-Requested-With'] = 'easily-english';
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetchWithBookmark(path, {
       method,
       headers,
       credentials: 'include',
@@ -73,7 +151,7 @@ function filenameFromDisposition(header: string | null): string | null {
 async function downloadFile(path: string): Promise<{ blob: Blob; filename: string | null }> {
   let res: Response;
   try {
-    res = await fetch(path, { headers: { Accept: '*/*' }, credentials: 'include' });
+    res = await fetchWithBookmark(path, { headers: { Accept: '*/*' }, credentials: 'include' });
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR', '网络连接失败，无法下载文件');
   }
@@ -84,10 +162,22 @@ async function downloadFile(path: string): Promise<{ blob: Blob; filename: strin
 
 export const api = {
   me: () => request<Bootstrap>('/api/auth/me'),
-  login: (username: string, password: string) => request<Bootstrap>('/api/auth/login', { method: 'POST', body: { username, password } }),
-  register: (username: string, password: string, inviteCode?: string) =>
-    request<Bootstrap>('/api/auth/register', { method: 'POST', body: { username, password, inviteCode: inviteCode || undefined } }),
-  logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
+  login: (username: string, password: string) => {
+    clearD1Bookmark();
+    return request<Bootstrap>('/api/auth/login', { method: 'POST', body: { username, password } });
+  },
+  register: (username: string, password: string, inviteCode?: string) => {
+    clearD1Bookmark();
+    return request<Bootstrap>('/api/auth/register', { method: 'POST', body: { username, password, inviteCode: inviteCode || undefined } });
+  },
+  async logout(): Promise<void> {
+    clearD1Bookmark();
+    try {
+      await request<void>('/api/auth/logout', { method: 'POST' });
+    } finally {
+      clearD1Bookmark();
+    }
+  },
   updateSettings: (patch: Partial<Settings>) => request<{ settings: Settings }>('/api/settings', { method: 'PATCH', body: patch }),
   getHome: (bankId: number) => request<HomeData>(`/api/banks/${bankId}/home`),
   getAntiToday: (bankId: number) => request<AntiToday>(`/api/anti/today?bankId=${bankId}`),
@@ -121,7 +211,7 @@ export const api = {
     const q = new URLSearchParams({ bankId: String(bankId), date, ipa: ipa ? '1' : '0' });
     let res: Response;
     try {
-      res = await fetch(`/api/print/pdf?${q.toString()}`, { headers: { 'X-Requested-With': 'easily-english' }, credentials: 'include' });
+      res = await fetchWithBookmark(`/api/print/pdf?${q.toString()}`, { headers: { 'X-Requested-With': 'easily-english' }, credentials: 'include' });
     } catch {
       throw new ApiError(0, 'NETWORK_ERROR', '网络连接失败，无法导出 PDF');
     }
@@ -170,8 +260,10 @@ export const api = {
   getSite: () => request<{ site: PublicSite }>('/api/site'),
 
   /* ---------- 管理后台 ---------- */
-  adminLogin: (username: string, password: string) =>
-    request<{ user: User }>('/api/admin/login', { method: 'POST', body: { username, password } }),
+  adminLogin: (username: string, password: string) => {
+    clearD1Bookmark();
+    return request<{ user: User }>('/api/admin/login', { method: 'POST', body: { username, password } });
+  },
   adminOverview: () => request<AdminOverview>('/api/admin/overview'),
   adminListUsers: (query: AdminUserListQuery = {}) => {
     const q = new URLSearchParams();

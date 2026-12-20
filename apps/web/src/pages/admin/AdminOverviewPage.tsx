@@ -91,7 +91,7 @@ export function AdminOverviewPage() {
               <span className="eyebrow">// OFFICIAL BANKS</span>
               <strong>{data.banks.official}</strong>
               <span className="admin-stat__label">官方词库</span>
-              <p>已下载到本站的官方词库</p>
+              <p>已导入本站的官方词库</p>
             </article>
             <article className="admin-stat">
               <span className="eyebrow">// CUSTOM BANKS</span>
@@ -127,14 +127,14 @@ export function AdminOverviewPage() {
                 <span className="eyebrow">// {data.catalog.total} 本</span>
               </header>
               <div className="admin-catalog">
-                <div><span className="eyebrow">// READY</span><strong>{data.catalog.ready}</strong><span>已下载</span></div>
-                <div><span className="eyebrow">// IDLE</span><strong>{data.catalog.idle}</strong><span>未下载</span></div>
-                <div className={data.catalog.failed > 0 ? 'is-warn' : ''}><span className="eyebrow">// FAILED</span><strong>{data.catalog.failed}</strong><span>下载失败</span></div>
-                <div><span className="eyebrow">// DOWNLOADING</span><strong>{data.catalog.downloading}</strong><span>下载中</span></div>
+                <div><span className="eyebrow">// READY</span><strong>{data.catalog.ready}</strong><span>已就绪</span></div>
+                <div><span className="eyebrow">// IDLE</span><strong>{data.catalog.idle}</strong><span>待导入</span></div>
+                <div className={data.catalog.failed > 0 ? 'is-warn' : ''}><span className="eyebrow">// FAILED</span><strong>{data.catalog.failed}</strong><span>导入失败</span></div>
+                <div><span className="eyebrow">// DOWNLOADING</span><strong>{data.catalog.downloading}</strong><span>后台导入中</span></div>
                 <div><span className="eyebrow">// TOTAL</span><strong>{data.catalog.total}</strong><span>目录总数</span></div>
               </div>
               {data.catalog.failed > 0 && (
-                <p className="field__hint admin-catalog__hint">有 {data.catalog.failed} 本词库下载失败，可在主站「词库中心」重试，或查看服务端日志。</p>
+                <p className="field__hint admin-catalog__hint">有 {data.catalog.failed} 本词库后台导入失败，请查看服务端日志；用户仍可在主站选择已就绪的词库。</p>
               )}
             </section>
           </div>

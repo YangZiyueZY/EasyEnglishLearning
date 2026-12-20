@@ -17,12 +17,14 @@ const SOURCE_LABEL: Record<string, string> = {
   none: '无清单',
 };
 
-const STATUS_LABEL: Record<WordbookCatalogItem['status'], string> = {
-  idle: '未下载',
-  downloading: '下载中',
-  ready: '已下载',
-  failed: '下载失败',
-};
+/** 按 catalog 实际状态显示；已有可用旧版本时，后台导入/失败不阻塞使用。 */
+function statusLabel(item: WordbookCatalogItem): string {
+  const available = item.bankId !== null;
+  if (item.status === 'downloading') return available ? '后台更新中' : '后台导入中';
+  if (item.status === 'failed') return available ? '更新失败' : '导入失败';
+  if (item.status === 'idle') return available ? '已就绪' : '待导入';
+  return '已就绪';
+}
 
 const STATUS_CLASS: Record<WordbookCatalogItem['status'], string> = {
   idle: 'wb-status wb-status--idle',
@@ -54,7 +56,7 @@ export function WordbooksPage() {
   const [cardErrors, setCardErrors] = useState<Record<string, string>>({});
   const [busyBankId, setBusyBankId] = useState<number | null>(null);
   const [officialQuery, setOfficialQuery] = useState('');
-  // 词库中心默认展示已下载词库；未下载/全部可手动切换。
+  // 词库中心默认展示已就绪词库；待导入/全部可手动切换。
   const [officialScope, setOfficialScope] = useState<'all' | 'ready' | 'idle'>('ready');
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -83,13 +85,14 @@ export function WordbooksPage() {
 
   useEffect(() => { void load(); }, [load, tick]);
 
-  // 有词库处于服务端下载中时，轮询刷新状态。
+  // 后台正在导入/更新时轮询状态；仅有待更新版本时用较长间隔等待 Cron 认领。
   const hasDownloading = !!data?.catalog.some((c) => c.status === 'downloading');
+  const hasPendingUpdate = !!data?.catalog.some((c) => c.updateAvailable && c.status !== 'downloading');
   useEffect(() => {
-    if (!hasDownloading) return;
-    const timer = window.setInterval(() => setTick((n) => n + 1), 3000);
+    if (!hasDownloading && !hasPendingUpdate) return;
+    const timer = window.setInterval(() => setTick((n) => n + 1), hasDownloading ? 3000 : 15000);
     return () => window.clearInterval(timer);
-  }, [hasDownloading]);
+  }, [hasDownloading, hasPendingUpdate]);
 
   function openCreate() {
     if (!customBanksEnabled) return;
@@ -107,10 +110,10 @@ export function WordbooksPage() {
       const res = await api.refreshWordbooks();
       setData(res);
       setLoadError(null);
-      if (res.manifest.error) toast('远程清单刷新失败，已回退到缓存', 'warn');
-      else toast('词库清单已刷新', 'ok');
+      if (res.manifest.error) toast('已检查更新，但读取已发布清单失败，当前显示现有目录', 'warn');
+      else toast('已检查更新，目录已校准；新版本将由后台按计划导入', 'ok');
     } catch (e) {
-      const msg = errorMessage(e, '刷新词库清单失败');
+      const msg = errorMessage(e, '检查词库更新失败');
       setRefreshError(msg);
       toast(msg, 'warn');
     } finally {
@@ -131,10 +134,15 @@ export function WordbooksPage() {
     try {
       await api.selectCatalogBook(item.slug);
       await refresh();
-      toast(`已启用官方词库「${item.title}」`, 'ok');
+      toast(
+        item.updateAvailable || item.status === 'downloading'
+          ? `已启用官方词库「${item.title}」；新版本将由后台继续导入`
+          : `已启用官方词库「${item.title}」`,
+        'ok',
+      );
       await load({ silent: true });
     } catch (e) {
-      const msg = errorMessage(e, item.status === 'ready' ? '启用词库失败，请稍后重试' : '下载或启用词库失败，请稍后重试');
+      const msg = errorMessage(e, '启用词库失败，请稍后重试');
       setCardErrors((prev) => ({ ...prev, [item.slug]: msg }));
       toast(msg, 'warn');
       await load({ silent: true });
@@ -182,9 +190,10 @@ export function WordbooksPage() {
   const officialCatalog = data?.catalog ?? [];
   const officialKeyword = officialQuery.trim().toLowerCase();
   const filteredOfficial = officialCatalog.filter((item) => {
-    const ready = item.status === 'ready' && item.bankId !== null;
-    if (officialScope === 'ready' && !ready) return false;
-    if (officialScope === 'idle' && ready) return false;
+    // 只要已关联可用 bank（包括后台更新中的旧版本），就属于“已就绪”，不因更新被隐藏或阻塞。
+    const available = item.bankId !== null;
+    if (officialScope === 'ready' && !available) return false;
+    if (officialScope === 'idle' && available) return false;
     if (!officialKeyword) return true;
     return `${item.title} ${item.description} ${item.slug} ${item.sourceBookId ?? ''}`.toLowerCase().includes(officialKeyword);
   });
@@ -197,7 +206,7 @@ export function WordbooksPage() {
         <div>
           <div className="eyebrow">// WORD LIBRARY</div>
           <h1 className="page-heading__title">词库中心</h1>
-          <p className="page-heading__desc">下载官方词库，或创建自己的词库：文本加词、图片识图、导入导出与释义补全。</p>
+          <p className="page-heading__desc">选择官方词库，或创建自己的词库：文本加词、图片识图、导入导出与释义补全。</p>
         </div>
         <div className="page-heading__actions">
           {customBanksEnabled && (
@@ -232,10 +241,10 @@ export function WordbooksPage() {
               <div>
                 <div className="eyebrow">// OFFICIAL BOOKS</div>
                 <h2 id="wb-official-title" className="wb-section__title">官方词库</h2>
-                <p className="wb-section__desc">由服务端从官方仓库拉取并在服务端缓存；下载一次后所有用户共享词表，学习进度各自独立。</p>
+                <p className="wb-section__desc">官方词库由后台统一导入和更新，词表所有用户共享、学习进度各自独立；已就绪的词库可直接设为当前。</p>
               </div>
-              <button type="button" className="btn btn--secondary btn--sm" disabled={refreshing} aria-busy={refreshing || undefined} onClick={() => void handleRefresh()}>
-                <Glyph name="refresh" size={16} /> {refreshing ? '刷新中…' : '刷新词库'}
+              <button type="button" className="btn btn--secondary btn--sm" disabled={refreshing} aria-busy={refreshing || undefined} title="只检查已发布清单并校准目录，不下载词库、不启动后台导入" onClick={() => void handleRefresh()}>
+                <Glyph name="refresh" size={16} /> {refreshing ? '检查中…' : '检查更新'}
               </button>
             </div>
 
@@ -246,6 +255,7 @@ export function WordbooksPage() {
                 <span><em>官方词库</em> <strong>{officialCount} 本</strong></span>
                 {manifest?.stale && <span className="badge badge--warn">缓存可能过期</span>}
               </div>
+              <p className="field__hint">「检查更新」只核对已发布清单并校准目录；词库下载与版本导入由后台定时任务完成，不会阻塞选择词库。</p>
               {refreshError && <p className="form__error" role="alert">{refreshError}</p>}
               {manifest?.error && (
                 <div className="callout callout--warn" role="status">
@@ -270,10 +280,10 @@ export function WordbooksPage() {
                     aria-label="搜索官方词库"
                   />
                 </label>
-                <div className="segmented wb-scope" role="group" aria-label="按下载状态筛选官方词库">
+                <div className="segmented wb-scope" role="group" aria-label="按可用状态筛选官方词库">
                   <button type="button" className={officialScope === 'all' ? 'is-active' : ''} onClick={() => setOfficialScope('all')}>全部</button>
-                  <button type="button" className={officialScope === 'ready' ? 'is-active' : ''} onClick={() => setOfficialScope('ready')}>已下载</button>
-                  <button type="button" className={officialScope === 'idle' ? 'is-active' : ''} onClick={() => setOfficialScope('idle')}>未下载</button>
+                  <button type="button" className={officialScope === 'ready' ? 'is-active' : ''} onClick={() => setOfficialScope('ready')}>已就绪</button>
+                  <button type="button" className={officialScope === 'idle' ? 'is-active' : ''} onClick={() => setOfficialScope('idle')}>待导入</button>
                 </div>
                 <span className="wb-filter-count" role="status">显示 {filteredOfficial.length} / {data.catalog.length} 本</span>
               </div>
@@ -283,17 +293,17 @@ export function WordbooksPage() {
               <div className="wb-empty">
                 <Glyph name="library" size={22} />
                 <strong>清单里还没有官方词库</strong>
-                <p>请稍后点击「刷新词库」重试；如果仍然为空，请检查服务端词库清单配置。</p>
+                <p>请稍后点击「检查更新」重试；如果仍然为空，请检查服务端已发布的词库清单。</p>
               </div>
             ) : filteredOfficial.length === 0 ? (
               <div className="wb-empty">
                 <Glyph name={officialKeyword ? 'search' : 'library'} size={22} />
-                <strong>{officialKeyword ? '没有匹配的官方词库' : officialScope === 'ready' ? '还没有已下载的官方词库' : officialScope === 'idle' ? '所有官方词库都已下载' : '清单里还没有官方词库'}</strong>
+                <strong>{officialKeyword ? '没有匹配的官方词库' : officialScope === 'ready' ? '还没有已就绪的官方词库' : officialScope === 'idle' ? '所有官方词库都已就绪' : '清单里还没有官方词库'}</strong>
                 <p>
                   {officialKeyword
-                    ? '换一个关键词，或切换到「全部 / 已下载 / 未下载」查看其他词库。'
+                    ? '换一个关键词，或切换到「全部 / 已就绪 / 待导入」查看其他词库。'
                     : officialScope === 'ready'
-                      ? '切换到「未下载」或「全部」，选择需要的词库点击「下载并使用」，下载后会出现在这里。'
+                      ? '切换到「待导入」或「全部」查看其他词库；后台导入完成后会出现在这里。'
                       : '切换到「全部」或其他筛选条件查看词库。'}
                 </p>
               </div>
@@ -302,44 +312,56 @@ export function WordbooksPage() {
                 {filteredOfficial.map((item) => {
                   const isCurrent = item.bankId !== null && currentBankId === item.bankId;
                   const busy = busySlug === item.slug;
-                  const ready = item.status === 'ready' && item.bankId !== null;
-                  const actionDisabled = busy || item.status === 'downloading' || (ready && isCurrent && !item.updateAvailable);
+                  // 只要已关联可用 bank（含后台更新中的旧版本），选择就不被后台任务阻塞。
+                  const available = item.bankId !== null;
+                  const updating = item.status === 'downloading';
+                  const pendingUpdate = item.updateAvailable;
+                  const actionDisabled = busy || !available || isCurrent;
                   let actionLabel: string;
-                  if (busy) actionLabel = ready ? '启用中…' : '下载中…';
-                  else if (item.status === 'downloading') actionLabel = '下载中…';
-                  else if (item.status === 'failed') actionLabel = '重试';
-                  else if (!ready) actionLabel = '下载并使用';
-                  else if (item.updateAvailable) actionLabel = '更新并使用';
-                  else if (isCurrent) actionLabel = '当前使用中';
+                  if (busy) actionLabel = '启用中…';
+                  else if (!available) {
+                    if (updating) actionLabel = '后台导入中…';
+                    else if (item.status === 'failed') actionLabel = '暂不可用';
+                    else actionLabel = '等待后台导入';
+                  } else if (isCurrent) actionLabel = '当前使用中';
                   else actionLabel = '设为当前';
                   const error = cardErrors[item.slug] || (item.status === 'failed' ? item.lastError : null);
                   const shownWords = item.bankWordCount ?? item.wordCount;
-                  const working = busy || item.status === 'downloading';
+                  const buttonWorking = busy || (!available && updating);
                   return (
-                    <article key={item.slug} className={`wb-book${isCurrent ? ' is-current' : ''}`} aria-busy={working || undefined}>
+                    <article key={item.slug} className={`wb-book${isCurrent ? ' is-current' : ''}`} aria-busy={busy || updating || undefined}>
                       <div className="wb-book__head">
                         <h3 className="wb-book__title">{item.title}</h3>
-                        <span className={STATUS_CLASS[item.status]}>{STATUS_LABEL[item.status]}</span>
+                        <span className={STATUS_CLASS[item.status]}>{statusLabel(item)}</span>
                       </div>
-                      {(isCurrent || item.updateAvailable) && (
+                      {(isCurrent || pendingUpdate) && (
                         <div className="wb-book__badges">
                           {isCurrent && <span className="badge badge--ok">当前使用</span>}
-                          {item.updateAvailable && <span className="badge badge--warn">有新版本</span>}
+                          {pendingUpdate && <span className="badge badge--warn">{updating ? '新版本导入中' : '有新版本'}</span>}
                         </div>
                       )}
                       {item.description && <p className="wb-book__desc">{item.description}</p>}
                       <dl className="wb-book__meta">
                         <div><dt>词数</dt><dd>{shownWords}</dd></div>
                         <div><dt>版本</dt><dd>{versionLabel(item.version)}</dd></div>
-                        <div><dt>下载时间</dt><dd>{formatDateTime(item.downloadedAt)}</dd></div>
+                        <div><dt>入库时间</dt><dd>{formatDateTime(item.downloadedAt)}</dd></div>
                       </dl>
                       {error && <p className="form__error wb-book__error" role="alert">{error}</p>}
                       <div className="wb-book__actions">
                         <button type="button" className="btn btn--primary btn--sm" disabled={actionDisabled} aria-busy={busy || undefined} onClick={() => void handleSelect(item)}>
-                          {working && <span className="wb-spinner" aria-hidden="true" />}
+                          {buttonWorking && <span className="wb-spinner" aria-hidden="true" />}
                           {actionLabel}
                         </button>
-                        {ready && item.bankWordCount !== null && item.bankWordCount !== item.wordCount && (
+                        {available && updating && (
+                          <span className="field__hint">后台正在导入新版本，旧版本仍可使用，不影响选择词库。</span>
+                        )}
+                        {available && !updating && item.status === 'failed' && (
+                          <span className="field__hint">后台导入失败，当前仍可使用已有版本。</span>
+                        )}
+                        {available && !updating && pendingUpdate && item.status !== 'failed' && (
+                          <span className="field__hint">新版本已发布，将由后台按计划导入；当前版本仍可使用。</span>
+                        )}
+                        {available && item.bankWordCount !== null && item.bankWordCount !== item.wordCount && (
                           <span className="field__hint">清单 {item.wordCount} 词 · 已入库 {item.bankWordCount} 词</span>
                         )}
                       </div>

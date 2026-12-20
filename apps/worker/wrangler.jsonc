@@ -1,0 +1,206 @@
+// Easily English Learning — Cloudflare Worker production configuration.
+//
+// 本文件是生产（top-level）与预发（env.staging）的部署配置，当前账户的
+// D1 / R2 / Queue 资源已创建并填入真实 database_id。迁移到其他账户时请
+// 按 docs/cloudflare-workers-部署运维.md 重新创建并替换资源 ID/名称。
+// 不要提交任何真实 API Token、账户 ID 或 Secret。
+//
+// 部署命令：
+//   生产：cd apps/worker && wrangler deploy
+//   预发：cd apps/worker && wrangler deploy --env staging
+// 部署前必须先构建前端（pnpm --filter @easily/web build），再按顺序应用 D1 迁移。
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+
+  "name": "easy-english",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-19",
+  "compatibility_flags": ["nodejs_compat"],
+  // production 使用自定义域名 study.sumuxi.cfd；workers.dev 仍可用作备用入口。
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "study.sumuxi.cfd", "custom_domain": true }
+  ],
+  // 预览 URL 可能携带生产数据，默认关闭；需要时临时打开。
+  "preview_urls": false,
+
+  // 静态资源：Vite 构建产物。哈希资源由 _headers 设置长缓存；/api 永远先进入 Worker。
+  "assets": {
+    "directory": "../web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api", "/api/*"]
+  },
+
+  // D1：生产库名 easy-english（已创建，database_id 见下）；预发库为 env.staging。
+  // 开启 D1 read replication（Sessions API）是在 Cloudflare 控制台/CLI 的数据库级别设置。
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "easy-english",
+      "database_id": "87ab4dc6-d447-4ca7-a6e9-29b71a942d56",
+      "migrations_dir": "migrations"
+    }
+  ],
+
+  // R2：私有 bucket（不要开启公共访问）。词库 zip、manifest、音频、历史 PDF 放这里。
+  // PDF 字体是公开静态资源，位于 apps/web/public/pdf-fonts，由 Worker Assets 提供。
+  "r2_buckets": [
+    {
+      "binding": "STORAGE",
+      "bucket_name": "easy-english-storage"
+    }
+  ],
+
+  // Queues：释义补全 producer + consumer。DLQ 用于重试耗尽后的消息，需要一并创建。
+  "queues": {
+    "producers": [
+      { "binding": "ENRICHMENT_QUEUE", "queue": "easy-english-enrichment" }
+    ],
+    "consumers": [
+      {
+        "queue": "easy-english-enrichment",
+        "max_batch_size": 10,
+        "max_batch_timeout": 30,
+        "max_retries": 3,
+        "dead_letter_queue": "easy-english-enrichment-dlq"
+      }
+    ]
+  },
+
+  // Workflows：词库整本导入（src/jobs/wordbook-workflow.ts 导出 WordbookImportWorkflow）。
+  "workflows": [
+    {
+      "binding": "WORDBOOK_IMPORT",
+      "name": "wordbook-import",
+      "class_name": "WordbookImportWorkflow"
+    }
+  ],
+
+  // Browser Run：PDF 渲染。
+  "browser": { "binding": "BROWSER" },
+
+  // Rate Limiting：登录/注册/管理员登录的每 IP 边缘限流（D1 另有失败次数锁定）。
+  // namespace_id 是账户内唯一的自选整数（不是 Cloudflare 资源 ID），生产/预发需不同。
+  "ratelimits": [
+    {
+      "name": "AUTH_RATE_LIMIT",
+      "namespace_id": "1001",
+      "simple": { "limit": 30, "period": 60 }
+    }
+  ],
+
+  // Cron：每天 UTC 19:00（Asia/Shanghai 次日 03:00）执行一次维护、目录同步与词库导入认领。
+  "triggers": {
+    "crons": ["0 19 * * *"]
+  },
+
+  // 非敏感运行时变量。INVITE_CODE 等敏感值使用 `wrangler secret put` 管理。
+  // ALLOW_REGISTRATION / DEFAULT_TIMEZONE 只在 site_settings 尚未初始化时作为引导值。
+  "vars": {
+    "COOKIE_SECURE": "true",
+    "ENVIRONMENT": "production",
+    "DEFAULT_TIMEZONE": "Asia/Shanghai",
+    "ALLOW_REGISTRATION": "true",
+    "LOGIN_MAX_FAILURES": "5",
+    "LOGIN_WINDOW_SECONDS": "900",
+    "LOGIN_LOCK_SECONDS": "900",
+    "PDF_CACHE_VERSION": "v1"
+  },
+
+  // Workers Logs / 可观测性。日志不得输出口令、token、邀请码、请求体或二进制内容。
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": true,
+      "persist": true
+    }
+  },
+
+  // 预发环境：与生产完全隔离的 Worker / D1 / R2 / Queue / Workflow / Rate limit 命名空间。
+  // 注意：绑定、vars、assets、triggers、observability 不会从顶层继承，必须在每个 env 中完整写出。
+  "env": {
+    "staging": {
+      "name": "easy-english-staging",
+      // 不继承生产自定义域名；预发只使用 workers.dev 地址。
+      "routes": [],
+      "workers_dev": true,
+      "preview_urls": false,
+      "assets": {
+        "directory": "../web/dist",
+        "binding": "ASSETS",
+        "not_found_handling": "single-page-application",
+        "run_worker_first": ["/api", "/api/*"]
+      },
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "easy-english-staging",
+          "database_id": "63cb0f7e-3a93-4ca9-8a09-d20b5cd1449b",
+          "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "STORAGE",
+          "bucket_name": "easy-english-staging-storage"
+        }
+      ],
+      "queues": {
+        "producers": [
+          { "binding": "ENRICHMENT_QUEUE", "queue": "easy-english-staging-enrichment" }
+        ],
+        "consumers": [
+          {
+            "queue": "easy-english-staging-enrichment",
+            "max_batch_size": 10,
+            "max_batch_timeout": 30,
+            "max_retries": 3,
+            "dead_letter_queue": "easy-english-staging-enrichment-dlq"
+          }
+        ]
+      },
+      "workflows": [
+        {
+          "binding": "WORDBOOK_IMPORT",
+          "name": "wordbook-import-staging",
+          "class_name": "WordbookImportWorkflow"
+        }
+      ],
+      "browser": { "binding": "BROWSER" },
+      "ratelimits": [
+        {
+          "name": "AUTH_RATE_LIMIT",
+          "namespace_id": "1002",
+          "simple": { "limit": 300, "period": 60 }
+        }
+      ],
+      "triggers": {
+        "crons": ["0 19 * * *"]
+      },
+      "vars": {
+        "COOKIE_SECURE": "true",
+        "ENVIRONMENT": "staging",
+        "DEFAULT_TIMEZONE": "Asia/Shanghai",
+        "ALLOW_REGISTRATION": "true",
+        "LOGIN_MAX_FAILURES": "5",
+        "LOGIN_WINDOW_SECONDS": "900",
+        "LOGIN_LOCK_SECONDS": "900",
+        "PDF_CACHE_VERSION": "v1"
+      },
+      "observability": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "logs": {
+          "enabled": true,
+          "head_sampling_rate": 1,
+          "invocation_logs": true,
+          "persist": true
+        }
+      }
+    }
+  }
+}

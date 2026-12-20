@@ -1,0 +1,103 @@
+name: Deploy Worker
+
+# Only pushes to staging/main (or a manual dispatch) can deploy. Pull requests never run this workflow.
+# Flow: build web assets -> apply D1 migrations (before code) -> wrangler deploy -> optional /api/health check.
+# Secrets (CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID) live in GitHub Environment secrets for
+# `staging` / `production`; nothing remote is touched unless the credentials check passes.
+# Credentials are never echoed; fork PRs cannot reach this workflow.
+
+on:
+  push:
+    branches:
+      - staging
+      - main
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.event_name == 'workflow_dispatch' && inputs.environment || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+  TARGET_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref_name == 'main' && 'production' || 'staging') }}
+
+jobs:
+  deploy:
+    name: Deploy to ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref_name == 'main' && 'production' || 'staging') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # Environment protection rules (required reviewers / branch restrictions) belong on these
+    # GitHub Environments. Put CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID in each environment's secrets.
+    environment:
+      name: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || (github.ref_name == 'main' && 'production' || 'staging') }}
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify Cloudflare credentials are configured
+        run: |
+          if [ -z "${CLOUDFLARE_API_TOKEN}" ] || [ -z "${CLOUDFLARE_ACCOUNT_ID}" ]; then
+            echo "::error::Missing CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID in the '$TARGET_ENV' GitHub Environment secrets."
+            exit 1
+          fi
+          if [ "$TARGET_ENV" != "staging" ] && [ "$TARGET_ENV" != "production" ]; then
+            echo "::error::Unknown TARGET_ENV: $TARGET_ENV"
+            exit 1
+          fi
+      - name: Worker typecheck
+        run: pnpm --filter @easily/worker typecheck
+      - name: Worker tests (gate before touching remote state)
+        run: pnpm --filter @easily/worker test
+      - name: Build web assets
+        run: pnpm --filter @easily/web build
+      - name: Resolve target wrangler flags
+        id: target
+        run: |
+          if [ "$TARGET_ENV" = "production" ]; then
+            # Top-level wrangler.jsonc is production; --env= selects it explicitly.
+            echo "wrangler_env=--env=" >> "$GITHUB_OUTPUT"
+            echo "label=production (top-level wrangler.jsonc)" >> "$GITHUB_OUTPUT"
+          else
+            echo "wrangler_env=--env staging" >> "$GITHUB_OUTPUT"
+            echo "label=staging (env.staging)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Show deploy target
+        run: echo "Deploying ${{ steps.target.outputs.label }} from ${{ github.ref_name }} @ ${{ github.sha }}"
+      - name: Apply D1 migrations (staging or production, before code)
+        run: pnpm --filter @easily/worker exec wrangler d1 migrations apply DB --remote ${{ steps.target.outputs.wrangler_env }}
+      - name: Deploy Worker
+        run: pnpm --filter @easily/worker exec wrangler deploy ${{ steps.target.outputs.wrangler_env }}
+      - name: Smoke check /api/health
+        if: vars.WORKER_URL != ''
+        env:
+          WORKER_URL: ${{ vars.WORKER_URL }}
+        run: |
+          echo "Checking ${WORKER_URL}/api/health"
+          curl -fsS --retry 5 --retry-delay 5 "${WORKER_URL}/api/health"
+          echo

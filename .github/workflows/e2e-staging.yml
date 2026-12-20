@@ -1,0 +1,79 @@
+name: E2E (staging)
+
+# Manual only. Runs the 5 Playwright flows against an already deployed staging Worker.
+# E2E_ADMIN_USERNAME / E2E_ADMIN_PASSWORD are GitHub Environment secrets (environment: staging)
+# and are never available to pull_request workflows. E2E tests create random accounts and do not
+# clear the database; use dedicated staging data.
+
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: 'Staging Worker base URL (defaults to the staging environment variable STAGING_URL)'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-staging
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  e2e:
+    name: E2E against staging
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    environment: staging
+    env:
+      E2E_BASE_URL: ${{ inputs.base_url || vars.STAGING_URL }}
+      E2E_ADMIN_USERNAME: ${{ secrets.E2E_ADMIN_USERNAME }}
+      E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Verify target URL and E2E admin secrets
+        run: |
+          if [ -z "${E2E_BASE_URL}" ]; then
+            echo "::error::Set the staging environment variable STAGING_URL or pass base_url."
+            exit 1
+          fi
+          if [ -z "${E2E_ADMIN_USERNAME}" ] || [ -z "${E2E_ADMIN_PASSWORD}" ]; then
+            echo "::error::Set E2E_ADMIN_USERNAME / E2E_ADMIN_PASSWORD in the 'staging' environment secrets."
+            exit 1
+          fi
+      - name: Check staging health
+        run: curl -fsS --retry 3 --retry-delay 3 "${E2E_BASE_URL}/api/health"
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Point playwright at the installed Chromium
+        run: |
+          CHROME_PATH=$(pnpm exec node -e "const { chromium } = require('@playwright/test'); console.log(chromium.executablePath())")
+          echo "CHROMIUM_PATH=${CHROME_PATH}" >> "$GITHUB_ENV"
+      - name: Run E2E (Playwright)
+        run: pnpm e2e
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report
+          if-no-files-found: ignore
+          retention-days: 7
