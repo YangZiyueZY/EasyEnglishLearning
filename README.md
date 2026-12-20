@@ -2,6 +2,8 @@
 
 一个前后端分离的英语单词背诵网站：**学习**、**抗遗忘**、**词库**、**个人主页**四部分。界面采用终末地风格（单一黄色强调、切角可点击、细线分区、宽体英文 + 粗体中文、真实数字装饰）。
 
+线上部署：**https://study.sumuxi.cfd**（Cloudflare Workers，见 [部署运维文档](docs/cloudflare-workers-部署运维.md)）。
+
 开源仓库：<https://github.com/YangZiyueZY/EasyEnglishLearning> · 许可证：[AGPL-3.0-only](LICENSE)
 
 - 静态前端：React 19 + TypeScript + Vite；生产由 Workers Static Assets 同源托管（SPA fallback），与 `/api` 同源

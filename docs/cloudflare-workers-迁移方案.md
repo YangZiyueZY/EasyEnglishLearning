@@ -23,11 +23,19 @@
 - CI/CD、双层环境 Wrangler 配置、SQLite→D1 导出/导入、81 个 zip→R2 上传、78 本 Workflow 触发、离线 migration 校验均已完成脚本/工作流；`wrangler deploy --dry-run` 生产/预发均通过。
 - 自动化验证：Worker 13 文件/188 测试、web 7 文件/74 测试、旧 API 147 测试、shared 56 测试；全仓 `pnpm test` 通过（E2E 未在实际 staging 执行）。
 
-尚未完成或仍需在真实 Cloudflare 环境验证：
+### 实际部署（2026-12-20）
 
-- 远程 D1 migrations/导入（含 `sqlite_sequence`、单文件限制）、R2 实际上传/回读、Wrangler 部署、D1 read replication 与 bookmark 的真实延迟、真实 Cron/Workflow 认领 78 本、Queue/DLQ、Rate Limiting 命名空间。
-- Browser Run 真实渲染是否按预期加载 `/pdf-fonts`（CORS、networkidle0、字体等待）以及中文/IPA glyph；仍需 staging 实渲染样例验收。
-- 5 条 Playwright E2E 未对实际 staging Worker 运行；E2E workflow 已编写，需 staging URL 与 Admin 凭据。
+- 生产 Worker `easy-english` 已部署到 Cloudflare，自定义域名 **https://study.sumuxi.cfd** 绑定成功；预发 Worker `easy-english-staging` 已部署；两套 D1/R2/Queue/DLQ 与 D1 read replication (`auto`) 已创建/启用。
+- 生产 D1 已应用 0001/0002 migrations，并导入本地数据：1 个管理员（KingDove）、81 本官方词库、152,965 条官方词条、81 行 catalog 全部 ready，学习/抗遗忘记录保持。R2 已上传 81 个 zip 与 manifest。
+- 81 本预导入中 78 个由 Workflow 触发：75 本通过 Workflow 完成；`bec-2`、`chuzhongluan-2`、`gre-3` 在当前 Workers Free 账户触发 Workflow 步骤 CPU 上限（无法设置 `limits.cpu_ms`），已通过本地解析/校验后离线导入 D1 补齐。最终 81 本全部 ready、152,965 词。
+- GitHub `main` 已推送（含 Worker、migrations、脚本、workflows、PDF 字体、文档）；`production`/`staging` Environments 及 Cloudflare 凭据 secrets、`WORKER_URL`/`STAGING_URL` variables 已配置；`Deploy Worker` 成功运行并完成部署与健康检查。
+- 生产冒烟：自定义域名注册临时用户 → 学习会话（筛词/听音/测试/完成）→ A4 PDF（68,023 字节，内含 Saira、Noto Sans SC、DejaVu Sans 字体）成功；临时用户及级联数据已清理。
+- 当前 Cloudflare 账户为 **Workers Free**：实测 scrypt、Queues/Workflows、Browser Run、D1 read replication 可用，但 CPU 限制（`limits.cpu_ms`）不可配置，个别大词库 Workflow 步骤触顶；D1 Free 每日 100,000 行写入配额已被首次导入（152,965 词）消耗，配额耗尽后的写操作需等 UTC 次日 00:00 重置。建议升级 Workers Paid 以解除写入限制并设置 120s CPU 上限，保障后续大词库更新。
+
+仍未验证或待后续：
+
+- 5 条 Playwright E2E 尚未对实际 staging Worker 执行；staging 尚未导入种子数据、未配置 E2E Admin 凭据；`staging` Git 分支未创建。
+- Queue consumer/DLQ、Rate Limiting、Cron 实际触发与 R2 清理尚未做真实端到端验收；Browser Run 的字体外观（中文/IPA glyph）只验证了 PDF 内字体存在，未做人工逐页检查。
 - 计划中“逐条迁移 147 条旧 API 测试”实际改为保留旧测试 + 新增 188 条 Worker 测试；覆盖点对应但非一对一路由断言。
 - 公共 manifest/目录的独立 ETag/边缘缓存未单独暴露（`/api/wordbooks` 为登录态合并响应，保持 no-store；`/api/site` 已缓存）。
 - R2 历史 PDF/音频/失败导入临时对象的自动清理、UI 字体子集化/预加载、词库更新审计与部分低风险运维项仍待后续。
@@ -414,30 +422,3 @@ AI 提供商、API Key、模型列表与图片继续只在浏览器本地保存�
 ### 8.1 页面与路由不变
 
 `apps/web` 继续使用 React 19 + Vite 6 + React Router 7；现有路由（`/login`、`/learn`、`/learn/session/:sessionId`、`/review/session/:sessionId`、`/anti`、`/anti/session/:sessionId`、`/profile`、`/print`、`/settings`、`/wordbooks`、`/wordbooks/ai`、`/wordbooks/:bankId` 及 `/admin*`）保持。SPA 深链由 Static Assets fallback 支持，不能只配置首页。
-
-API 客户端继续请求相对 `/api/*`、带 Cookie 与 CSRF 头；不改自绘下拉框、日期选择器、复选框、登录页、PDF 预览或管理后台的交互。计划中的“页面/路由基本不改”按页面结构、路由和交互口径理解；需要的最小代码改动为：D1 bookmark 响应/请求头的透明存取、词库“更新/刷新”从同步下载改为异步状态后的提示/轮询，以及构建期字体子集化/预加载；这些不属于页面或交互重写。
-
-### 8.2 静态资源与字体
-
-现状 dist 共 620 个文件、约 19MB，其中 assets 内 609 个文件（含 588 个 Noto Sans SC 分片）；哈希 JS/CSS 适合长期缓存，字体是首屏体积的主要来源。目标在保留 Saira/Noto Sans/Noto Sans SC 视觉与终末地主题的前提下做子集化/预加载：只输出版本实际使用的字重与字形，保留 `unicode-range` 切片策略，首屏字体按需加载；图标/PWA manifest 按原路径提供。字体优化必须做实际设备验收，不能用压缩比例代替视觉验收。
-
-构建产物仍由 `pnpm --filter @easily/web build` 生成，CI 在部署前构建；`index.html` 不缓存，哈希资源 immutable。`site.webmanifest` 当前 `start_url` 为 `/learn`、`scope` 为 `/`，方案不改变部署根路径。
-
-### 8.3 词库交互的异步语义
-
-预导入 81 本后，用户第一次打开词库中心应看到已就绪目录，选择就是“设当前词库”，不再触发下载。版本更新时，页面现有“更新并使用”按钮不能继续等待整本导入完成，需要显示“有可用更新/后台处理中”并在稍后刷新 catalog；选词库不能因后台更新被阻塞。现有“刷新词库清单”按钮可继续调用 `/api/wordbooks/refresh`，但其语义变为检查 R2 已发布 manifest 并校准目录，不重新下载也不启动 Workflow；提示文案应相应调整。计划要求 Workflows 不阻塞用户请求，因此这是必须接受的前端行为调整。
-
-## 9. 迁移与发布
-
-### 9.1 基础环境
-
-1. 开通 Workers Paid；当前账户是 Free，登录 scrypt、词库导入和 PDF 会超出 Free 的 10ms/请求限制，Paid 的默认 30s CPU、D1 读副本和 Browser Run 10 小时/月是前提。
-2. 在 Cloudflare 创建 staging/prod 两套 Worker、D1 数据库、R2 bucket、Queues、Workflows、Rate Limiting 绑定和 Cron；开启 D1 read replication。资源命名在创建时确认，本文不把建议名当作既定事实；生产 Worker 名按计划为 `easy-english`。
-3. 使用默认域名 `https://easy-english.anxueshan2022.workers.dev`；自定义域名需要时再绑定。无论哪种域名，都保持同源 `/api`。
-4. 在 `apps/worker/wrangler.jsonc` 固定兼容日期/标志、D1/R2/Queue/Browser/静态资源绑定和 `run_worker_first` 的 `/api` 路由；Worker 代码中不读取本机路径、不使用 `child_process`。
-5. 在 GitHub Actions 配置 Cloudflare 凭据（Secrets）与 staging/prod 环境；创建 staging 分支/环境保护。不要把 token 写入仓库或日志。
-6. 保留 `apps/api`、本机 SQLite 和 `data/source-books` 作为迁移期对照，不上线到生产流量。
-
-### 9.2 Worker API
-
-先搭 Hono 路由层 + D1 访问层 + D1 migrations，跑通 `GET /api/health`、`/api/auth/*`、`GET /api/site`。按现有 49 条路由的顺序移植（完整清单见附录 A），保留错误体 `{ error: { code, message, details? } }` 和状态码；Fastify 的 `inject` 测试改为 Worker fetch 测试。

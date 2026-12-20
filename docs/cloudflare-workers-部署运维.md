@@ -4,6 +4,16 @@
 
 > 本仓库不保存真实 Cloudflare API Token、账号 ID 或 E2E 管理员凭据；部署凭据放在 GitHub Environments 的 Secrets 中。当前部署的生产/预发 Worker、D1、R2、Queue 已创建，`wrangler.jsonc` 已填入真实 D1 `database_id`（资源标识不是 Secret），生产自定义域名为 `study.sumuxi.cfd`。迁移到其他账户时按第 2 节重建并替换资源。
 
+## 当前部署记录（2026-12-20）
+
+- 生产 Worker：`easy-english`，自定义域名 **https://study.sumuxi.cfd**（自定义域名已启用，TLS 正常），并保留 `https://easy-english.anxueshan2022.workers.dev`；预发 Worker：`easy-english-staging`（`https://easy-english-staging.anxueshan2022.workers.dev`，不绑定自定义域名）。
+- Cloudflare 资源：生产/预发 D1、R2、Queue/DLQ 均已创建；D1 `read_replication` 已设为 `auto`；生产/预发 migrations 0001/0002 已应用。
+- 生产 D1 已导入本地数据：KingDove 管理员 1 个、官方词库 81 本、官方词条 152,965 条、`wordbook_catalog` 81 行全部 ready、学习记录（user_words=5、study_sessions=4、anti_occurrences=30）保持不变。
+- 生产 R2 已上传 81 个 zip 与 `wordbooks/manifest.json`（manifest 最后上传）。官方词库预导入共触发 78 个 Workflow：75 本由 Workflow 完成；`bec-2`、`chuzhongluan-2`、`gre-3` 因当前 Workers Free 账户的 Workflow 步骤 CPU 限制失败，已通过本地解析校验后离线写入 D1，最终 81 本全部 ready（152,965 词）。
+- GitHub：`main` 推送到 `YangZiyueZY/EasyEnglishLearning`（含 Worker、迁移、脚本、工作流、字体）；`production` / `staging` GitHub Environments 与 `CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID` secrets、`WORKER_URL` / `STAGING_URL` variables 已配置。`Deploy Worker` 在 main 上运行成功（D1 migrations -> Worker deploy -> `/api/health` 冒烟）。
+- 生产冒烟已通过：在 `https://study.sumuxi.cfd` 注册临时用户 -> 学习会话（筛词 1 词、听音、测试、完成）-> 生成 A4 PDF（68,023 bytes）；PDF 中出现 Saira、Noto Sans SC（Regular/Bold）与 DejaVu Sans 字体。临时用户与连带学习记录已删除。
+- **当前账户为 Workers Free**：`limits.cpu_ms` 不支持设置（部署报错 code 100328）；同时 D1 Free 每日 **100,000 行写入**配额被 152,965 词的首次导入消耗，配额耗尽后的注册/登录等写操作会失败（HTTP 500），需等待 UTC 次日 00:00 重置（生产写入冒烟已在耗尽前通过）。建议升级 Workers Paid：既解除 D1 写入限额，也允许设置 `"limits": { "cpu_ms": 120000 }` 以稳定后续大词库更新。
+
 ## 1. 资源清单与绑定
 
 配置文件：[apps/worker/wrangler.jsonc](../apps/worker/wrangler.jsonc)。顶层是**生产**，`env.staging` 是**预发**；两套资源完全隔离。绑定名与 `apps/worker/src/env.ts` 的 `Env` 一致。
@@ -16,7 +26,7 @@
 | R2 `STORAGE` | `easy-english-storage` | `easy-english-staging-storage` | 私有 bucket，不开启公共访问 |
 | Queue `ENRICHMENT_QUEUE` | `easy-english-enrichment` | `easy-english-staging-enrichment` | producer + consumer；DLQ 同名加 `-dlq` |
 | Workflow `WORDBOOK_IMPORT` | `wordbook-import` | `wordbook-import-staging` | 类名 `WordbookImportWorkflow` |
-| Browser `BROWSER` | Browser Run | Browser Run | 需 Workers Paid；PDF 渲染 |
+| Browser `BROWSER` | Browser Run | Browser Run | 当前 Free 账户实测 PDF 渲染可用；更高配额需 Paid |
 | Rate limit `AUTH_RATE_LIMIT` | `namespace_id: 1001`，30 次/60s | `namespace_id: 1002`，300 次/60s | 账户内唯一的自选整数；仅作用于注册/登录/管理员登录 |
 | Cron | `0 19 * * *`（UTC，= Asia/Shanghai 次日 03:00） | 同左 | 每日一次：清理过期会话/缓存、重置 stale downloading、校准目录、认领待导入词库 |
 | 变量 | `COOKIE_SECURE=true`、`ENVIRONMENT=production`、`LOGIN_*=5/900/900` 等 | `ENVIRONMENT=staging`、`COOKIE_SECURE=true` 等 | 非敏感变量见配置；`INVITE_CODE` 用 secret；`PDF_FONT_BASE_URL` 可选，缺省取请求同源 `/pdf-fonts` |
@@ -28,7 +38,7 @@
 
 ### 2.1 账户前置
 
-1. 开通 **Workers Paid**：登录 scrypt、词库导入、Browser Run 在 Free 的 10ms CPU 下不可用；Browser Run 按 Paid 的 10 小时/月规划。
+1. **Workers Paid**：计划口径假定 Paid（登录 scrypt、词库导入、Browser Run 与可配置 CPU 限制）。本次生产实测：当前 Free 账户的 scrypt、Browser Run、Queues/Workflows 与 D1 read replication 基本可用，但 `limits.cpu_ms` 不可配置，个别大词库的 Workflow 准备步骤会触发 CPU 限制（见上方部署记录）。若需长期稳定更新大词库，建议升级并在 `wrangler.jsonc` 设置 `limits.cpu_ms`。
 2. 在 Cloudflare 控制台为 D1 数据库开启 **read replication**（Read Replicas）；Worker 通过 `withSession()` 使用 D1 Sessions API。
 3. 确认账户的 `workers.dev` 子域可用（默认域名 `https://easy-english.<account-subdomain>.workers.dev`）。
 
@@ -363,23 +373,22 @@ pnpm test:worker                       # vitest + @cloudflare/vitest-plugin（wo
 
 ## 12. 已验证项、未验证项与交付边界
 
-已在本地验证：
+### 12.1 2026-12-20 生产部署已验证
 
-- `wrangler deploy --dry-run` 对生产顶层配置与 `env.staging` 均通过（绑定列表完整、assets 目录、打包成功）；
-- `wrangler d1 migrations apply --local` 成功应用 0001/0002；`scripts/check-d1-migrations.mjs` 离线检查通过（18 张表、关键索引与种子行）；
-- 导出脚本在真实 `data/easily-english.db` 上完成 WAL checkpoint 与一致快照导出（31 个 SQL 文件、9,848 行）；
-- 导入脚本在**本地 D1（wrangler local）** 上全量导入并用 `verify.sql` 核对（见最终交付报告中的实际结果）；
-- R2 上传脚本对 81 个 zip 做了本地大小/sha256 校验并生成命令清单（dry-run）；
-- 三个 GitHub Actions YAML 通过解析校验，脚本通过 `node --check`；
-- `_headers` 已进入 web 构建产物（CI 中有断言，最终构建结果见报告）。
+- production Worker `easy-english` 部署成功；自定义域名 `study.sumuxi.cfd` 已在 Workers Custom Domains 中启用且 TLS/`/api/health` 正常，`workers.dev` 备用入口正常。
+- 生产 D1：远程 migrations 0001/0002 应用成功；本地 SQLite 导出的 31 个 SQL / 9,848 行导入完成；`users=1`（KingDove 为 admin）、`official_banks=81`、`official_words=152,965`、`wordbook_catalog ready=81`、`user_words=5`、`study_sessions=4`、`anti_occurrences=30`。
+- D1 `read_replication.mode=auto` 已通过 API 启用；Worker 使用 Sessions API 与 `x-ee-d1-bookmark`。未做跨区延迟基准测试。
+- 生产 R2 上传 81 个 zip 和 manifest；`wordbook_catalog` 81 本全部 ready。78 个预导入 Workflow 中 75 个由 Workflow 完成，3 个（bec-2、chuzhongluan-2、gre-3）在 Free 账户 CPU 限制下失败后通过离线解析/SQL 导入补齐。
+- 生产静态资源：`/` 返回 HTML 200，`cache-control: public, max-age=0, must-revalidate`；`X-Content-Type-Options`、`Referrer-Policy`、`X-Frame-Options` 生效；`/api/health` 为 `private, no-store`。
+- 生产 Browser Run：PDF 接口返回 200、`application/pdf`、68,023 bytes；PDF 内嵌 Saira、Noto Sans SC（Regular/Bold）与 DejaVu Sans。临时测试用户及其学习记录已清理。
+- GitHub：`main` 推送成功（commit `cc23efc`）；`production`/`staging` Environments、Cloudflare secrets、`WORKER_URL`/`STAGING_URL` 已配置；`Deploy Worker` 在 main 上成功完成 migrations、tests、build、deploy 与健康检查。
 
-需要 Cloudflare 账户/远程资源才能验证（本次未执行远程部署）：
+### 12.2 仍未验证 / 后续事项
 
-- 远程 D1：migrations apply、导入（尤其 `sqlite_sequence` 直接写入在远程 D1 是否被允许；本地 D1/SQLite 已验证；若远程拒绝，高水位会退化为最大现存 ID，现有 ID 仍唯一，但已删除 ID 可能被复用）、D1 单条 SQL 大小与导入耗时；
-- R2：`r2 object put --remote` 实际上传与 `--verify` 回读校验；bucket 私有性；
-- Workflows：`workflows trigger`、Cron 认领、失败重试与 78 本实际导入耗时/最终词数；
-- 静态资源 `_headers` 在边缘的实际响应头、SPA fallback 与 `/api` 路由边界；
-- Queue consumer/DLQ、Rate Limiting 命名空间、Browser Run 对公共 `/pdf-fonts` 的真实字体加载（含中文、IPA）与配额；
-- D1 read replication 开启与 bookmark 行为；
-- GitHub Environments/Secrets/分支保护、CI 远程部署与 E2E（需要真实 staging URL 与管理员凭据）；E2E workflow 的 Playwright Chromium 路径处理未在 Actions 上实测；
-- 自定义域名、`workers.dev` 子域、账户是否已开通 Workers Paid。
+- 5 条 Playwright E2E 未在实际 staging Worker 运行；E2E workflow 仍需 staging URL 与 `E2E_ADMIN_USERNAME` / `E2E_ADMIN_PASSWORD`，staging D1 尚未导入种子数据。
+- staging Worker 已部署但尚未做完整冒烟与数据验收；`staging` Git 分支尚未创建（配置、资源与 secrets 已就绪，可在需要时创建并推送触发 staging 部署）。
+- Queue consumer/DLQ、Rate Limiting 命名空间在真实负载下的行为、Cron 实际触发未做端到端验证；`notify`/`enrichment` 队列只在实现和本地测试中覆盖。
+- Browser Run 中文/IPA 的字形外观仍需人工查看样例；目前只验证 PDF 内含目标字体与文件有效性。
+- R2 历史 PDF/音频/失败导入临时对象的自动清理、`r2 object` 逐对象 `--verify` 回读、UI 字体子集化/预加载与低风险审计项仍未完成。
+- 当前账户为 Workers Free，不能设置 `limits.cpu_ms`（部署报错 100328）；不适合依赖大词库 Workflow CPU 步骤长期稳定运行，建议按第 2.1 节升级 Workers Paid。
+- 旧 API 的 5 条 E2E、`.github/workflows/ci.yml` 的远程执行、Playwright Chromium 在 Actions 上的路径处理仍需在真实 CI 中确认。
