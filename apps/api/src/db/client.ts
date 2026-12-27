@@ -15,6 +15,11 @@ export function openDb(dbPath: string = config.databasePath): DB {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
+  // Local/LAN workload: keep the compact wordbook tables hot and avoid
+  // spilling temporary sort/search results to disk.
+  db.pragma('cache_size = -65536');
+  db.pragma('mmap_size = 268435456');
+  db.pragma('temp_store = MEMORY');
   return db;
 }
 

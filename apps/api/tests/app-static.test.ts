@@ -42,14 +42,24 @@ describe('static SPA hosting', () => {
     expect(rootRes.statusCode).toBe(200);
     expect(String(rootRes.headers['content-type'])).toContain('text/html');
     expect(rootRes.body).toContain('id="root"');
+    expect(rootRes.headers['cache-control']).toBe('no-cache');
     // SPA route fallback (including query string) returns index.html.
     const spaRes = await app.inject({ method: 'GET', url: '/learn/session/12?x=1' });
     expect(spaRes.statusCode).toBe(200);
     expect(spaRes.body).toContain('id="root"');
+    expect(spaRes.headers['cache-control']).toBe('no-cache');
     // Real asset is served as-is.
     const assetRes = await app.inject({ method: 'GET', url: '/assets/app.js' });
     expect(assetRes.statusCode).toBe(200);
     expect(assetRes.body).toContain('window.__ee = true');
+    expect(assetRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+
+    // Versioned PDF fonts are immutable too.
+    fs.mkdirSync(path.join(tmpDir, 'pdf-fonts'));
+    fs.writeFileSync(path.join(tmpDir, 'pdf-fonts', 'noto-v1.woff2'), 'font');
+    const fontRes = await app.inject({ method: 'GET', url: '/pdf-fonts/noto-v1.woff2' });
+    expect(fontRes.statusCode).toBe(200);
+    expect(fontRes.headers['cache-control']).toBe('public, max-age=31536000, immutable');
     // API routes keep working and unknown API paths stay JSON 404 (not index.html).
     const health = await app.inject({ method: 'GET', url: '/api/health' });
     expect(health.statusCode).toBe(200);

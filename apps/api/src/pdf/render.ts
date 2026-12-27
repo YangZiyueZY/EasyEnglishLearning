@@ -400,6 +400,7 @@ let cachedBrowser: Browser | null = null;
 let cachedPage: Page | null = null;
 let browserPromise: Promise<{ browser: Browser; page: Page }> | null = null;
 let renderChain: Promise<void> = Promise.resolve();
+const PDF_WARMUP_HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body><p>PDF warmup 英语 /ipa/</p></body></html>';
 
 async function launchPdfBrowser(): Promise<{ browser: Browser; page: Page }> {
   const executablePath = resolveChromiumExecutable();
@@ -438,7 +439,15 @@ async function getPdfPage(): Promise<Page> {
 export async function warmUpPdf(): Promise<boolean> {
   if (config.isTest) return false;
   try {
-    await getPdfPage();
+    // Launching Chromium is not enough: the first Page.pdf() call also warms
+    // the print pipeline. Render a tiny document once so the first real PDF
+    // request does not pay that cost as well. Use the same queue as real
+    // requests so a concurrent first PDF cannot race the warm-up on the one
+    // reusable page.
+    await enqueuePdf(async () => {
+      const page = await getPdfPage();
+      await renderHtmlToPdf(page, PDF_WARMUP_HTML);
+    });
     return true;
   } catch {
     return false;

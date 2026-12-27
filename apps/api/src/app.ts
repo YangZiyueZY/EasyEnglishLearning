@@ -90,7 +90,27 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
     hasDist = false;
   }
   if (hasDist) {
-    await app.register(fastifyStatic, { root: distDir, prefix: '/', index: ['index.html'] });
+    await app.register(fastifyStatic, {
+      root: distDir,
+      prefix: '/',
+      index: ['index.html'],
+      // We set Cache-Control per file below; disabling the plugin default
+      // prevents it from overwriting our immutable headers after setHeaders().
+      cacheControl: false,
+      // Vite emits content-hashed files under /assets and the PDF fonts are
+      // versioned; let LAN clients keep them instead of revalidating on every
+      // navigation. HTML must always revalidate so a new build is picked up.
+      setHeaders(res, filePath) {
+        const normalized = filePath.split(path.sep).join('/');
+        if (normalized.includes('/assets/') || normalized.includes('/pdf-fonts/')) {
+          res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        } else if (normalized.endsWith('.html')) {
+          res.setHeader('Cache-Control', 'no-cache');
+        } else {
+          res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
+        }
+      },
+    });
   }
 
   registerHealthRoutes(app, ctx);

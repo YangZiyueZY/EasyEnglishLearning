@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev": "concurrently -k -n API,WEB -c cyan,magenta \"pnpm --filter @easily/api dev\" \"pnpm --filter @easily/web dev\"",
+    "dev:lan": "HOST=0.0.0.0 concurrently -k -n API,WEB -c cyan,magenta \"pnpm --filter @easily/api dev\" \"pnpm --filter @easily/web dev\"",
     "dev:api": "pnpm --filter @easily/api dev",
     "dev:web": "pnpm --filter @easily/web dev",
     "build": "pnpm --filter @easily/web build",

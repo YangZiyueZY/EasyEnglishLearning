@@ -467,6 +467,20 @@ export async function listWordbooks(db: DB, user: UserRow, now: Date, force: boo
   return { manifest: resolved.info, catalog, customBanks: listCustomBankApis(db, user.id) };
 }
 
+/**
+ * Resolve the wordbook manifest in the background at API startup. The first
+ * /api/wordbooks request otherwise waits for the remote manifest (or its
+ * timeout/fallback), which is noticeable on local/LAN startup.
+ */
+export async function warmUpWordbookManifest(db: DB): Promise<boolean> {
+  try {
+    await resolveManifest(db, new Date(), false);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Download / import
 // ---------------------------------------------------------------------------

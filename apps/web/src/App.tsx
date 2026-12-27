@@ -1,28 +1,32 @@
+import { lazy, Suspense } from 'react';
 import { Navigate, Route, Routes, Link, useLocation } from 'react-router-dom';
 import { RequireAuth, useAuth } from './auth/AuthContext';
 import { useSite } from './site/SiteContext';
 import { MainLayout } from './components/MainLayout';
 import { LoginPage } from './pages/LoginPage';
-import { LearnHomePage } from './pages/LearnHomePage';
-import { LearnSessionPage } from './pages/LearnSessionPage';
-import { ReviewSessionPage } from './pages/ReviewSessionPage';
-import { AntiHomePage } from './pages/AntiHomePage';
-import { AntiSessionPage } from './pages/AntiSessionPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { PrintPage } from './pages/PrintPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { WordbooksPage } from './pages/WordbooksPage';
-import { CustomWordbankPage } from './pages/CustomWordbankPage';
-import { AiSettingsPage } from './pages/AiSettingsPage';
 import { MaintenancePage } from './pages/MaintenancePage';
 import { AdminLoginPage } from './pages/admin/AdminLoginPage';
-import { AdminOverviewPage } from './pages/admin/AdminOverviewPage';
-import { AdminUsersPage } from './pages/admin/AdminUsersPage';
-import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
-import { AdminUserProgressPage } from './pages/admin/AdminUserProgressPage';
-import { AdminAiSettingsPage } from './pages/admin/AdminAiSettingsPage';
 import { RequireAdmin } from './admin/RequireAdmin';
 import { AdminLayout } from './admin/AdminLayout';
+
+// Route-level code splitting keeps the first screen (usually login or /learn)
+// from parsing the admin console, wordbook manager and print/AI pages.
+const LearnHomePage = lazy(() => import('./pages/LearnHomePage').then((m) => ({ default: m.LearnHomePage })));
+const LearnSessionPage = lazy(() => import('./pages/LearnSessionPage').then((m) => ({ default: m.LearnSessionPage })));
+const ReviewSessionPage = lazy(() => import('./pages/ReviewSessionPage').then((m) => ({ default: m.ReviewSessionPage })));
+const AntiHomePage = lazy(() => import('./pages/AntiHomePage').then((m) => ({ default: m.AntiHomePage })));
+const AntiSessionPage = lazy(() => import('./pages/AntiSessionPage').then((m) => ({ default: m.AntiSessionPage })));
+const ProfilePage = lazy(() => import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage })));
+const PrintPage = lazy(() => import('./pages/PrintPage').then((m) => ({ default: m.PrintPage })));
+const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })));
+const WordbooksPage = lazy(() => import('./pages/WordbooksPage').then((m) => ({ default: m.WordbooksPage })));
+const CustomWordbankPage = lazy(() => import('./pages/CustomWordbankPage').then((m) => ({ default: m.CustomWordbankPage })));
+const AiSettingsPage = lazy(() => import('./pages/AiSettingsPage').then((m) => ({ default: m.AiSettingsPage })));
+const AdminOverviewPage = lazy(() => import('./pages/admin/AdminOverviewPage').then((m) => ({ default: m.AdminOverviewPage })));
+const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage').then((m) => ({ default: m.AdminUsersPage })));
+const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })));
+const AdminUserProgressPage = lazy(() => import('./pages/admin/AdminUserProgressPage').then((m) => ({ default: m.AdminUserProgressPage })));
+const AdminAiSettingsPage = lazy(() => import('./pages/admin/AdminAiSettingsPage').then((m) => ({ default: m.AdminAiSettingsPage })));
 
 function NotFound() {
   return (
@@ -56,7 +60,8 @@ export function App() {
   }
 
   return (
-    <Routes>
+    <Suspense fallback={<div className="boot-screen"><div className="eyebrow">// LOADING</div><p>正在加载页面…</p></div>}>
+      <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/admin/login" element={<AdminLoginPage />} />
       <Route element={<RequireAdmin />}>
@@ -85,6 +90,7 @@ export function App() {
       </Route>
       <Route path="/" element={<Navigate to="/learn" replace />} />
       <Route path="*" element={<NotFound />} />
-    </Routes>
+      </Routes>
+    </Suspense>
   );
 }
