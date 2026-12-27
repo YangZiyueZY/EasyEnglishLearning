@@ -1,0 +1,302 @@
+name: Release
+
+# Triggered by a version tag (v*) or manually from the Actions tab.
+# The manual path bumps all workspace package versions, commits and tags the release,
+# builds the web distribution and multi-arch Docker image, pushes it to GHCR,
+# and creates the GitHub Release with the built artifacts.
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release version, for example v0.2.0'
+        required: true
+        type: string
+      prerelease:
+        description: 'Mark this version as a pre-release'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  release:
+    name: Build and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      RELEASE_VERSION_INPUT: ${{ inputs.version }}
+      PRERELEASE_INPUT: ${{ inputs.prerelease }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Resolve release version
+        id: release
+        shell: bash
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_EVENT_NAME}" = "workflow_dispatch" ]; then
+            raw="${RELEASE_VERSION_INPUT:-}"
+            if [ "${GITHUB_REF}" != "refs/heads/${DEFAULT_BRANCH}" ]; then
+              echo "::error::Manual releases must be dispatched from ${DEFAULT_BRANCH}."
+              exit 1
+            fi
+          else
+            raw="${GITHUB_REF_NAME}"
+          fi
+          version_re='^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$'
+          if [[ ! "$raw" =~ $version_re ]]; then
+            echo "::error::Invalid release version '$raw'. Expected semver like vX.Y.Z."
+            exit 1
+          fi
+          version="${raw#v}"
+          tag="v${version}"
+          if [ "${PRERELEASE_INPUT:-false}" = "true" ] || [[ "$version" == *-* ]]; then
+            prerelease=true
+          else
+            prerelease=false
+          fi
+          {
+            echo "tag=${tag}"
+            echo "version=${version}"
+            echo "prerelease=${prerelease}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Prepare release commit and tag
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PUSH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          push_url="https://x-access-token:${PUSH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          git fetch --force --tags "$push_url"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git rev-parse -q --verify "refs/tags/${RELEASE_TAG}" >/dev/null; then
+            echo "Tag ${RELEASE_TAG} already exists; reusing it."
+          else
+            node scripts/set-workspace-version.mjs "$RELEASE_VERSION"
+            if ! git diff --quiet -- package.json apps/api/package.json apps/web/package.json apps/worker/package.json packages/shared/package.json; then
+              git add package.json apps/api/package.json apps/web/package.json apps/worker/package.json packages/shared/package.json
+              git commit -m "chore(release): ${RELEASE_TAG}"
+              git push "$push_url" "HEAD:refs/heads/${DEFAULT_BRANCH}"
+            fi
+            git tag -a "${RELEASE_TAG}" -m "Release ${RELEASE_TAG}"
+            git push "$push_url" "refs/tags/${RELEASE_TAG}"
+          fi
+
+      - name: Checkout release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git fetch --force --tags origin
+          git checkout --force "refs/tags/${RELEASE_TAG}"
+
+      - name: Resolve latest stable tag
+        id: latest
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "$PRERELEASE" = "true" ]; then
+            echo "value=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          latest_stable="$(git tag --list 'v*' --sort=-version:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          if [ "$latest_stable" = "$RELEASE_TAG" ]; then
+            echo "value=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6.1.1
+        with:
+          run_install: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate workspace versions
+        env:
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: node scripts/set-workspace-version.mjs "$RELEASE_VERSION" --check
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Domain tests
+        run: pnpm test:domain
+
+      - name: Worker tests
+        run: pnpm --filter @easily/worker test
+
+      - name: Web tests
+        run: pnpm --filter @easily/web test
+
+      - name: Check D1 migrations
+        run: pnpm check:migrations
+
+      - name: Build web assets
+        run: pnpm --filter @easily/web build
+
+      - name: Verify built static headers
+        run: |
+          test -f apps/web/dist/_headers
+          grep -q '/assets/\*' apps/web/dist/_headers
+          grep -q 'immutable' apps/web/dist/_headers
+
+      - name: Package web distribution
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          rm -rf release/web
+          mkdir -p release/web
+          cp -a apps/web/dist/. release/web/
+          cp README.md LICENSE THIRD_PARTY_NOTICES.md release/web/
+          tar -C release -czf "release/easily-english-web-${RELEASE_TAG}.tar.gz" web
+
+      - name: Resolve GHCR image name
+        id: image
+        shell: bash
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.image.outputs.name }}
+          tags: |
+            type=raw,value=${{ steps.release.outputs.tag }}
+            type=raw,value=latest,enable=${{ steps.latest.outputs.value == 'true' }}
+
+      - name: Build and push Docker image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Prepare release assets
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          IMAGE: ${{ steps.image.outputs.name }}
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          {
+            printf '# 易学英语 %s\n\n' "$RELEASE_TAG"
+            printf '## 容器镜像\n\n'
+            printf -- '- 镜像: %s:%s\n' "$IMAGE" "$RELEASE_TAG"
+            printf -- '- Digest: %s\n' "$DIGEST"
+            printf -- '- 平台: linux/amd64, linux/arm64\n'
+            printf -- '- 拉取: docker pull %s:%s\n\n' "$IMAGE" "$RELEASE_TAG"
+            printf '## 本次变更\n\n'
+            previous_tag="$(git describe --tags --abbrev=0 --match 'v*' "${RELEASE_TAG}^" 2>/dev/null || true)"
+            if [ -n "$previous_tag" ]; then
+              git log --pretty=format:'- %s (%h)' "${previous_tag}..${RELEASE_TAG}"
+            else
+              git log --pretty=format:'- %s (%h)' "${RELEASE_TAG}"
+            fi
+            printf '\n\n## 运行\n\n'
+            printf 'docker run -d --name easily-english -p 3101:3101 -v easily-english-data:/app/data %s:%s\n\n' "$IMAGE" "$RELEASE_TAG"
+            printf '首次启动会自动初始化 SQLite 数据库并导入预置词库；数据持久化在 /app/data。\n\n'
+            printf '## 产物\n\n'
+            printf -- '- 前端静态包: easily-english-web-%s.tar.gz\n' "$RELEASE_TAG"
+            printf -- '- 镜像信息: easily-english-%s-docker.txt\n' "$RELEASE_TAG"
+            printf -- '- 校验文件: SHA256SUMS\n'
+          } > release/release-notes.md
+          printf 'image=%s\ntag=%s\ndigest=%s\nplatforms=linux/amd64,linux/arm64\npull=docker pull %s:%s\n' \
+            "$IMAGE" "$RELEASE_TAG" "$DIGEST" "$IMAGE" "$RELEASE_TAG" \
+            > "release/easily-english-${RELEASE_TAG}-docker.txt"
+          (cd release && sha256sum "easily-english-web-${RELEASE_TAG}.tar.gz" "easily-english-${RELEASE_TAG}-docker.txt" > SHA256SUMS)
+
+      - name: Create GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+          PRERELEASE: ${{ steps.release.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          assets=(
+            "release/easily-english-web-${RELEASE_TAG}.tar.gz"
+            "release/easily-english-${RELEASE_TAG}-docker.txt"
+            "release/SHA256SUMS"
+          )
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            echo "Release $RELEASE_TAG already exists; updating assets and notes."
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "易学英语 $RELEASE_TAG" \
+              --notes-file release/release-notes.md
+          else
+            args=(
+              "$RELEASE_TAG"
+              "${assets[@]}"
+              --title "易学英语 $RELEASE_TAG"
+              --notes-file release/release-notes.md
+              --verify-tag
+            )
+            if [ "$PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            gh release create "${args[@]}"
+          fi
