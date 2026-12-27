@@ -8,7 +8,6 @@ const files = [
   'package.json',
   'apps/api/package.json',
   'apps/web/package.json',
-  'apps/worker/package.json',
   'packages/shared/package.json',
 ];
 

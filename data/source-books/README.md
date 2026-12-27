@@ -28,4 +28,3 @@ pnpm import:wordbooks
 - 服务端通过 `WORD_BOOK_MANIFEST_URL` / `WORD_BOOK_RAW_BASE` 覆盖来源；首次由用户选择词库时下载，下载后缓存在服务端，后续离线可用。
 - 维护者更新词库：替换 zip、更新 manifest 中的 version/sha256/fileSize/wordCount/preload，提交并推送到 main。服务端会在缓存过期或用户点击刷新时发现更新。
 - 新增词库时：把 zip 放入本目录、在 manifest 中增加条目（preload=true 仅用于希望随 seed 预置的词库）；其余条目会被自动同步为可下载。
-- 更多实现约定见 [长期记忆/词库与AI功能设计.md](../../长期记忆/词库与AI功能设计.md)。

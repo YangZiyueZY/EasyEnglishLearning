@@ -43,6 +43,9 @@ describe('static SPA hosting', () => {
     expect(String(rootRes.headers['content-type'])).toContain('text/html');
     expect(rootRes.body).toContain('id="root"');
     expect(rootRes.headers['cache-control']).toBe('no-cache');
+    expect(rootRes.headers['x-content-type-options']).toBe('nosniff');
+    expect(rootRes.headers['referrer-policy']).toBe('strict-origin-when-cross-origin');
+    expect(rootRes.headers['x-frame-options']).toBe('DENY');
     // SPA route fallback (including query string) returns index.html.
     const spaRes = await app.inject({ method: 'GET', url: '/learn/session/12?x=1' });
     expect(spaRes.statusCode).toBe(200);

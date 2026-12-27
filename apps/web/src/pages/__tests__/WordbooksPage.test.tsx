@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { WordbooksPage } from '../WordbooksPage';
 import { AuthProvider } from '../../auth/AuthContext';
 import { SiteProvider } from '../../site/SiteContext';
 import { ToastProvider } from '../../components/Toast';
-import { D1_BOOKMARK_HEADER, getD1Bookmark } from '../../api/client';
 import type { Bank, WordbookCatalogItem, WordbookListResponse } from '../../api/types';
 
 function json(body: unknown, headers: Record<string, string> = {}): Response {
@@ -72,32 +71,19 @@ function bankFor(item: WordbookCatalogItem): Bank {
   };
 }
 
-interface StubOptions {
-  bookmarkList?: string;
-  bookmarkRefresh?: string;
-  bookmarkSelect?: string;
-}
-
-function stubApi(catalog: WordbookCatalogItem[], options: StubOptions = {}) {
+function stubApi(catalog: WordbookCatalogItem[]) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     const method = (init?.method ?? 'GET').toUpperCase();
     if (url === '/api/auth/me') return json(bootstrap);
     if (url === '/api/site') return json(site);
-    if (url === '/api/wordbooks') {
-      return json(listResponse(catalog), options.bookmarkList ? { [D1_BOOKMARK_HEADER]: options.bookmarkList } : {});
-    }
-    if (url === '/api/wordbooks/refresh' && method === 'POST') {
-      return json(listResponse(catalog), options.bookmarkRefresh ? { [D1_BOOKMARK_HEADER]: options.bookmarkRefresh } : {});
-    }
+    if (url === '/api/wordbooks') return json(listResponse(catalog));
+    if (url === '/api/wordbooks/refresh' && method === 'POST') return json(listResponse(catalog));
     if (url.startsWith('/api/wordbooks/catalog/') && url.endsWith('/select') && method === 'POST') {
       const slug = decodeURIComponent(url.slice('/api/wordbooks/catalog/'.length, -'/select'.length));
       const item = catalog.find((candidate) => candidate.slug === slug);
       if (!item) throw new Error(`unknown catalog slug: ${slug}`);
-      return json(
-        { bank: bankFor(item), catalog: item },
-        options.bookmarkSelect ? { [D1_BOOKMARK_HEADER]: options.bookmarkSelect } : {},
-      );
+      return json({ bank: bankFor(item), catalog: item });
     }
     throw new Error(`unexpected fetch: ${method} ${url}`);
   });
@@ -191,7 +177,7 @@ describe('WordbooksPage 异步词库语义', () => {
 
   it('检查更新只调用 POST /api/wordbooks/refresh 并提示后台异步处理', async () => {
     const catalog = [catalogItem({ slug: 'cet4', title: '四级核心', bankId: 1, bankWordCount: 100 })];
-    const fetchMock = stubApi(catalog, { bookmarkList: 'bm-list', bookmarkRefresh: 'bm-refresh' });
+    const fetchMock = stubApi(catalog);
     renderPage();
 
     await screen.findByText('四级核心', { selector: 'h3' }, FIND);
@@ -204,8 +190,6 @@ describe('WordbooksPage 异步词库语义', () => {
     expect(refreshCall).toBeTruthy();
     expect(((refreshCall![1] ?? {}) as RequestInit).method).toBe('POST');
     expect(headerOf(refreshCall!, 'X-Requested-With')).toBe('easily-english');
-    expect(headerOf(refreshCall!, D1_BOOKMARK_HEADER)).toBe('bm-list');
-    expect(getD1Bookmark()).toBe('bm-refresh');
   }, TEST_TIMEOUT);
 
   it('后台更新中的已就绪词库可直接设为当前，选择请求不等待导入', async () => {
@@ -213,7 +197,7 @@ describe('WordbooksPage 异步词库语义', () => {
       catalogItem({ slug: 'cet4', title: '四级核心', bankId: 1, bankWordCount: 100 }),
       catalogItem({ slug: 'ielts', title: '雅思核心', bankId: 2, status: 'downloading', updateAvailable: true, version: '2.0.0', bankWordCount: 100 }),
     ];
-    const fetchMock = stubApi(catalog, { bookmarkList: 'bm-list', bookmarkSelect: 'bm-select' });
+    const fetchMock = stubApi(catalog);
     renderPage();
 
     await screen.findByText('雅思核心', { selector: 'h3' }, FIND);
@@ -224,12 +208,6 @@ describe('WordbooksPage 异步词库语义', () => {
     expect(selectCall).toBeTruthy();
     expect(((selectCall![1] ?? {}) as RequestInit).method).toBe('POST');
     expect(headerOf(selectCall!, 'X-Requested-With')).toBe('easily-english');
-    expect(headerOf(selectCall!, D1_BOOKMARK_HEADER)).toBe('bm-list');
     expect(fetchMock.mock.calls.some((call) => String(call[0]) === '/api/wordbooks/refresh')).toBe(false);
-
-    // select 响应里的 bookmark 会透明传给紧随其后的 /api/auth/me 与 /api/wordbooks。
-    await waitFor(() => {
-      expect(fetchMock.mock.calls.some((call) => String(call[0]) === '/api/wordbooks' && headerOf(call, D1_BOOKMARK_HEADER) === 'bm-select')).toBe(true);
-    }, FIND);
   }, TEST_TIMEOUT);
 });

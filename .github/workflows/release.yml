@@ -99,8 +99,8 @@ jobs:
             echo "Tag ${RELEASE_TAG} already exists; reusing it."
           else
             node scripts/set-workspace-version.mjs "$RELEASE_VERSION"
-            if ! git diff --quiet -- package.json apps/api/package.json apps/web/package.json apps/worker/package.json packages/shared/package.json; then
-              git add package.json apps/api/package.json apps/web/package.json apps/worker/package.json packages/shared/package.json
+            if ! git diff --quiet -- package.json apps/api/package.json apps/web/package.json packages/shared/package.json; then
+              git add package.json apps/api/package.json apps/web/package.json packages/shared/package.json
               git commit -m "chore(release): ${RELEASE_TAG}"
               git push "$push_url" "HEAD:refs/heads/${DEFAULT_BRANCH}"
             fi
@@ -161,23 +161,19 @@ jobs:
       - name: Domain tests
         run: pnpm test:domain
 
-      - name: Worker tests
-        run: pnpm --filter @easily/worker test
+      - name: Install fonts for PDF tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk fonts-dejavu-core
+
+      - name: API tests
+        run: pnpm --filter @easily/api test
 
       - name: Web tests
         run: pnpm --filter @easily/web test
 
-      - name: Check D1 migrations
-        run: pnpm check:migrations
-
       - name: Build web assets
         run: pnpm --filter @easily/web build
-
-      - name: Verify built static headers
-        run: |
-          test -f apps/web/dist/_headers
-          grep -q '/assets/\*' apps/web/dist/_headers
-          grep -q 'immutable' apps/web/dist/_headers
 
       - name: Package web distribution
         shell: bash

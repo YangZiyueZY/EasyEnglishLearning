@@ -9,7 +9,6 @@ node_modules
 *.log
 .DS_Store
 apps/web/dist
-apps/worker/.wrangler
 data/*.db
 data/*.db-*
 data/cache

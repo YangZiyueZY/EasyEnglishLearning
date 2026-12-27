@@ -101,6 +101,9 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
       // versioned; let LAN clients keep them instead of revalidating on every
       // navigation. HTML must always revalidate so a new build is picked up.
       setHeaders(res, filePath) {
+        res.setHeader('X-Content-Type-Options', 'nosniff');
+        res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+        res.setHeader('X-Frame-Options', 'DENY');
         const normalized = filePath.split(path.sep).join('/');
         if (normalized.includes('/assets/') || normalized.includes('/pdf-fonts/')) {
           res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');

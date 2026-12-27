@@ -9,6 +9,7 @@ data/cache/
 data/print-preview/
 playwright-report/
 test-results/
+长期记忆/
 .DS_Store
 *.log
 *.tsbuildinfo
