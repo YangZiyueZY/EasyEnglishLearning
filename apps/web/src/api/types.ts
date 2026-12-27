@@ -1,4 +1,5 @@
 export type SourceChoice = 'auto' | 'iciba' | 'baidu' | 'youdao';
+export type AudioSourceChoice = 'auto' | 'iciba' | 'baidu' | 'youdao' | 'lxznjy';
 export type Accent = 'us' | 'uk';
 export type Theme = 'light' | 'dark';
 
@@ -6,7 +7,7 @@ export type UserRole = 'user' | 'admin';
 export interface User { id: number; username: string; timezone: string; role: UserRole; }
 export interface Settings {
   currentBankId: number | null;
-  audioSource: SourceChoice;
+  audioSource: AudioSourceChoice;
   explainSource: SourceChoice;
   accent: Accent;
   theme: Theme;

@@ -5,18 +5,23 @@ import { appError } from '../lib/errors.ts';
 import { requireUser } from '../auth/guard.ts';
 import { ensureSettings } from '../services/users.ts';
 import { lookupWord } from '../services/dictionary.ts';
-import { fetchAudio, type Accent, type SourceChoice } from '../providers/dictionary.ts';
+import { fetchAudio, type Accent, type AudioSourceChoice, type SourceChoice } from '../providers/dictionary.ts';
 
-const sourceSchema = z.enum(['auto', 'iciba', 'baidu', 'youdao']);
+const lookupSourceSchema = z.enum(['auto', 'iciba', 'baidu', 'youdao']);
+const audioSourceSchema = z.enum(['auto', 'iciba', 'baidu', 'youdao', 'lxznjy']);
 const accentSchema = z.enum(['us', 'uk']);
 
-interface DictionaryQuery {
+interface DictionaryQuery<S extends string> {
   word: string;
-  source: SourceChoice;
+  source: S;
   accent: Accent;
 }
 
-function parseDictionaryQuery(req: FastifyRequest, defaults: { source: SourceChoice; accent: Accent }): DictionaryQuery {
+function parseDictionaryQuery<S extends string>(
+  req: FastifyRequest,
+  defaults: { source: S; accent: Accent },
+  sourceSchema: z.ZodType<S>,
+): DictionaryQuery<S> {
   const query = (req.query ?? {}) as Record<string, unknown>;
   const wordRaw = query.word;
   if (typeof wordRaw !== 'string' || wordRaw.trim() === '') {
@@ -24,7 +29,7 @@ function parseDictionaryQuery(req: FastifyRequest, defaults: { source: SourceCho
   }
   const word = wordRaw.trim();
   if (word.length > 128) throw appError(400, 'VALIDATION_ERROR', 'word 参数过长', { field: 'word' });
-  let source: SourceChoice = defaults.source;
+  let source: S = defaults.source;
   if (query.source !== undefined && query.source !== '') {
     const parsed = sourceSchema.safeParse(query.source);
     if (!parsed.success) throw appError(400, 'VALIDATION_ERROR', 'source 参数不合法', { field: 'source' });
@@ -44,20 +49,22 @@ export function registerDictionaryRoutes(app: FastifyInstance, ctx: AppContext):
     const user = requireUser(req, ctx);
     const nowIso = ctx.now().toISOString();
     const settings = ensureSettings(ctx.db, user.id, nowIso);
-    const { word, source, accent } = parseDictionaryQuery(req, {
-      source: settings.explain_source,
-      accent: settings.accent,
-    });
+    const { word, source, accent } = parseDictionaryQuery<SourceChoice>(
+      req,
+      { source: settings.explain_source, accent: settings.accent },
+      lookupSourceSchema,
+    );
     return lookupWord(ctx.db, word, source, accent, nowIso);
   });
 
   app.get('/api/dictionary/audio', async (req, reply) => {
     const user = requireUser(req, ctx);
     const settings = ensureSettings(ctx.db, user.id, ctx.now().toISOString());
-    const { word, source, accent } = parseDictionaryQuery(req, {
-      source: settings.audio_source,
-      accent: settings.accent,
-    });
+    const { word, source, accent } = parseDictionaryQuery<AudioSourceChoice>(
+      req,
+      { source: settings.audio_source, accent: settings.accent },
+      audioSourceSchema,
+    );
     let audio: Awaited<ReturnType<typeof fetchAudio>> = null;
     try {
       audio = await fetchAudio(ctx.db, word, source, accent);

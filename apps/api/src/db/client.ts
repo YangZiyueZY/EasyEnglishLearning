@@ -66,6 +66,34 @@ export function migrateSchema(db: DB): void {
   db.exec('CREATE INDEX IF NOT EXISTS idx_banks_owner ON banks(owner_user_id, kind)');
   db.exec("CREATE INDEX IF NOT EXISTS idx_words_enrichment ON words(enrichment_status) WHERE enrichment_status != 'done'");
   db.exec('CREATE INDEX IF NOT EXISTS idx_wordbook_catalog_bank ON wordbook_catalog(bank_id)');
+
+  // Older databases only allow the three online audio sources. Rebuild the
+  // table once so the new lxznjy (wordbook audio) source can be saved.
+  const userSettings = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'user_settings'")
+    .get() as { sql: string } | undefined;
+  if (userSettings && !userSettings.sql.includes("'lxznjy'")) {
+    db.transaction(() => {
+      db.exec('DROP TABLE IF EXISTS user_settings_migrated');
+      db.exec(`
+        CREATE TABLE user_settings_migrated (
+          user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+          current_bank_id INTEGER REFERENCES banks(id),
+          audio_source TEXT NOT NULL DEFAULT 'auto' CHECK(audio_source IN ('auto','iciba','baidu','youdao','lxznjy')),
+          explain_source TEXT NOT NULL DEFAULT 'auto' CHECK(explain_source IN ('auto','iciba','baidu','youdao')),
+          accent TEXT NOT NULL DEFAULT 'us' CHECK(accent IN ('us','uk')),
+          theme TEXT NOT NULL DEFAULT 'light' CHECK(theme IN ('light','dark')),
+          updated_at TEXT NOT NULL
+        )
+      `);
+      db.exec(`
+        INSERT INTO user_settings_migrated (user_id, current_bank_id, audio_source, explain_source, accent, theme, updated_at)
+        SELECT user_id, current_bank_id, audio_source, explain_source, accent, theme, updated_at FROM user_settings
+      `);
+      db.exec('DROP TABLE user_settings');
+      db.exec('ALTER TABLE user_settings_migrated RENAME TO user_settings');
+    })();
+  }
 }
 
 export function initDb(dbPath: string = config.databasePath): DB {

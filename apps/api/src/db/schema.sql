@@ -86,7 +86,7 @@ CREATE INDEX IF NOT EXISTS idx_words_bank_rank ON words(bank_id, rank);
 CREATE TABLE IF NOT EXISTS user_settings (
   user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
   current_bank_id INTEGER REFERENCES banks(id),
-  audio_source TEXT NOT NULL DEFAULT 'auto' CHECK(audio_source IN ('auto','iciba','baidu','youdao')),
+  audio_source TEXT NOT NULL DEFAULT 'auto' CHECK(audio_source IN ('auto','iciba','baidu','youdao','lxznjy')),
   explain_source TEXT NOT NULL DEFAULT 'auto' CHECK(explain_source IN ('auto','iciba','baidu','youdao')),
   accent TEXT NOT NULL DEFAULT 'us' CHECK(accent IN ('us','uk')),
   theme TEXT NOT NULL DEFAULT 'light' CHECK(theme IN ('light','dark')),

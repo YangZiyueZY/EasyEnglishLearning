@@ -1,7 +1,8 @@
 export type SourceChoice = 'auto' | 'iciba' | 'baidu' | 'youdao';
+export type AudioSourceChoice = 'auto' | 'iciba' | 'baidu' | 'youdao' | 'lxznjy';
 export type Accent = 'us' | 'uk';
 export type OnlineSource = 'iciba' | 'baidu' | 'youdao';
-export type AudioSource = OnlineSource;
+export type AudioSource = OnlineSource | 'lxznjy';
 
 export interface DictionaryDefinition {
   pos?: string;

@@ -215,6 +215,10 @@ describe('settings', () => {
     expect(me.body.settings.theme).toBe('dark');
     expect(me.body.settings.currentBankId).toBe(bankB.bankId);
 
+    const withLxznjy = await api.patch('/api/settings', { audioSource: 'lxznjy' });
+    expect(withLxznjy.status).toBe(200);
+    expect(withLxznjy.body.settings.audioSource).toBe('lxznjy');
+
     const cleared = await api.patch('/api/settings', { currentBankId: null });
     expect(cleared.status).toBe(200);
     expect(cleared.body.settings.currentBankId).toBeNull();

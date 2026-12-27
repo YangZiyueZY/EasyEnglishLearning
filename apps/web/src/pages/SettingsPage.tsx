@@ -4,13 +4,21 @@ import { useSite } from '../site/SiteContext';
 import { useToast } from '../components/Toast';
 import { Glyph } from '../components/Glyph';
 import { SelectMenu } from '../components/SelectMenu';
-import type { Accent, Settings, SourceChoice, Theme } from '../api/types';
+import type { Accent, AudioSourceChoice, Settings, SourceChoice, Theme } from '../api/types';
 
-const SOURCES: Array<{ value: SourceChoice; label: string; note: string }> = [
-  { value: 'auto', label: '自动（推荐）', note: '所选源失败时自动尝试其它站点，最后回退本地词库' },
-  { value: 'iciba', label: '爱词霸', note: '从爱词霸词条页解析内容与音频' },
-  { value: 'baidu', label: '百度', note: '百度翻译与百度发音' },
-  { value: 'youdao', label: '有道', note: '有道词典与有道发音' },
+const AUDIO_SOURCES: Array<{ value: AudioSourceChoice; label: string; note: string }> = [
+  { value: 'auto', label: '自动（推荐）', note: '优先使用词书朗读，失败时回退有道、百度、爱词霸' },
+  { value: 'lxznjy', label: '词书朗读', note: '按单词拼接词书配套的 OSS 英文朗读音频（美音）' },
+  { value: 'youdao', label: '有道', note: '有道发音' },
+  { value: 'baidu', label: '百度', note: '百度发音' },
+  { value: 'iciba', label: '爱词霸', note: '从爱词霸词条页解析音频' },
+];
+
+const EXPLAIN_SOURCES: Array<{ value: SourceChoice; label: string; note: string }> = [
+  { value: 'auto', label: '自动（推荐）', note: '爱词霸 → 百度 → 有道，最后回退本地词库' },
+  { value: 'iciba', label: '爱词霸', note: '从爱词霸词条页解析内容' },
+  { value: 'baidu', label: '百度', note: '百度翻译' },
+  { value: 'youdao', label: '有道', note: '有道词典' },
 ];
 
 export function SettingsPage() {
@@ -53,10 +61,10 @@ export function SettingsPage() {
                 id="settings-audio-source"
                 ariaLabelledBy="settings-audio-source-label"
                 value={settings.audioSource}
-                options={SOURCES.map((s) => ({ value: s.value, label: s.label }))}
-                onChange={(value) => void save({ audioSource: value as SourceChoice })}
+                options={AUDIO_SOURCES.map((s) => ({ value: s.value, label: s.label }))}
+                onChange={(value) => void save({ audioSource: value as AudioSourceChoice })}
               />
-              <span className="field__hint">{SOURCES.find((s) => s.value === settings.audioSource)?.note}</span>
+              <span className="field__hint">{AUDIO_SOURCES.find((s) => s.value === settings.audioSource)?.note}</span>
             </div>
             <div className="field">
               <span id="settings-explain-source-label" className="field__label">释义数据源 <em>DEFINITION</em></span>
@@ -64,10 +72,10 @@ export function SettingsPage() {
                 id="settings-explain-source"
                 ariaLabelledBy="settings-explain-source-label"
                 value={settings.explainSource}
-                options={SOURCES.map((s) => ({ value: s.value, label: s.label }))}
+                options={EXPLAIN_SOURCES.map((s) => ({ value: s.value, label: s.label }))}
                 onChange={(value) => void save({ explainSource: value as SourceChoice })}
               />
-              <span className="field__hint">{SOURCES.find((s) => s.value === settings.explainSource)?.note}</span>
+              <span className="field__hint">{EXPLAIN_SOURCES.find((s) => s.value === settings.explainSource)?.note}</span>
             </div>
             <div className="field">
               <span id="settings-accent-label" className="field__label">发音口音 <em>ACCENT</em></span>
@@ -83,7 +91,7 @@ export function SettingsPage() {
           </div>
           <div className="callout callout--info">
             <div className="eyebrow">// ABOUT THE SOURCES</div>
-            <p>发音与释义来自你指定的三个站点：爱词霸、百度、有道。抓取在后端完成并缓存；站点不可用时自动回退到其它站点，最终使用本地词库释义和浏览器 TTS。AI 释义本期不接入。</p>
+            <p>发音可使用词书配套英文音频，或回退到有道、百度、爱词霸；释义来自爱词霸、百度、有道。抓取在后端完成并缓存；站点不可用时自动回退，最终使用本地词库释义和浏览器 TTS。词书朗读仅提供英文单词音频，不包含中文释义朗读。AI 释义本期不接入。</p>
           </div>
           {aiImageEnabled ? (
             <>

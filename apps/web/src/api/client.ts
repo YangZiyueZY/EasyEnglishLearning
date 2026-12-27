@@ -1,7 +1,7 @@
 import type {
   AnswerResponse, AntiToday, Bank, Bootstrap, CalendarData, CreateSessionResponse, DailyReportResponse,
   DictionaryResult, HeardResponse, HomeData, PrintData, ScreenResponse, SessionKind, SessionSnapshot,
-  Settings, SourceChoice, Accent, UndoResponse,
+  Settings, AudioSourceChoice, SourceChoice, Accent, UndoResponse,
   AddCustomWordsResult, BatchDeleteWordsResult, CustomBankDetail, CustomBankExportFormat, CustomBankImportFormat,
   CustomBankInput, CustomBankPatch, CustomWord, CustomWordInput, CustomWordPatch, DeleteCustomBankResult,
   EnrichCustomBankResult, ImportCustomBankResult, SelectCatalogResponse, WordbookListResponse,
@@ -116,7 +116,7 @@ export const api = {
     return request<DictionaryResult>(`/api/dictionary/lookup?${q.toString()}`);
   },
   getDailyWords: (bankId: number, date: string) => request<PrintData>(`/api/print/daily?bankId=${bankId}&date=${date}`),
-  audioUrl: (word: string, source: SourceChoice, accent: Accent) => {
+  audioUrl: (word: string, source: AudioSourceChoice, accent: Accent) => {
     const q = new URLSearchParams({ word, source, accent });
     return `/api/dictionary/audio?${q.toString()}`;
   },

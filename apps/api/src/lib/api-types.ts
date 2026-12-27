@@ -1,6 +1,6 @@
-import type { Accent, SourceChoice } from '../providers/dictionary.ts';
+import type { Accent, AudioSourceChoice, SourceChoice } from '../providers/dictionary.ts';
 import type { BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, Theme, UserRole, WordApi } from './rows.ts';
-export type { Accent, BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, SourceChoice, Theme, UserRole, WordApi };
+export type { Accent, AudioSourceChoice, BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, SourceChoice, Theme, UserRole, WordApi };
 
 export interface UserApi {
   id: number;
@@ -11,7 +11,7 @@ export interface UserApi {
 
 export interface SettingsApi {
   currentBankId: number | null;
-  audioSource: SourceChoice;
+  audioSource: AudioSourceChoice;
   explainSource: SourceChoice;
   accent: Accent;
   theme: Theme;

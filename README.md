@@ -6,9 +6,9 @@
 
 - 前端：React 19 + TypeScript + Vite，生产构建由后端同源托管
 - 后端：Node.js + Fastify + SQLite（better-sqlite3），服务端 PDF 直出使用 Chromium
-- 词库：官方目录共 81 本词书，随仓库分发；支持自建词库（文本 / 图片识词 / 导入导出 / 释义补全）
+- 词库：官方目录共 85 本词书，随仓库分发（81 本来自 kajweb/dict，4 本来自 lxznjy 词表）；支持自建词库（文本 / 图片识词 / 导入导出 / 释义补全）
 - AI 识图：支持 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通义千问 / DashScope、智谱 GLM 及自定义 OpenAI 兼容接口；本地配置优先，管理员可配置站点默认 AI 由服务端代理
-- 发音 / 释义：爱词霸、百度、有道，设置中可选，自动回退本地词库 / 浏览器 TTS
+- 发音 / 释义：发音支持词书朗读（lxznjy 词表配套 OSS 英文音频，美音）、有道、百度、爱词霸，释义支持爱词霸、百度、有道；设置中可选，自动回退本地词库 / 浏览器 TTS
 - PDF：A4，每行 3 组 × 每组 5 词（左英右中，可选音标），每页最多 24 组 / 120 词；服务端直出，失败回退浏览器打印
 
 ## 源码运行
@@ -124,7 +124,7 @@ docker run -d --name easily-english \
 - 当前词库统计：已背（已认识 + 正在学习）、已认识、正在学习、剩余未学、今日新学。
 - 抗遗忘月历：计划 / 今日待复习 / 逾期 / 已完成 / 补做 / 无任务与真实数量。
 - 打印设置 + A4 预览：按首次听音日取词；直接下载 PDF 或浏览器打印。
-- 设置：发音源、释义源、口音（美 / 英）、主题（浅 / 深）；账号退出。
+- 设置：发音源（自动 / 词书朗读 / 有道 / 百度 / 爱词霸）、释义源、口音（美 / 英）、主题（浅 / 深）；账号退出。
 
 ### 界面与图标
 - 站点图标：两张叠放的单词卡。源文件 [apps/web/public/icon.svg](apps/web/public/icon.svg)；已生成 favicon、PWA 图标与 site.webmanifest。
@@ -134,8 +134,8 @@ docker run -d --name easily-english \
 ## 词库中心、自建词库与 AI 识图
 
 ### 官方词库
-- `main` 分支随附 81 本词书 zip 与 manifest v2（[data/source-books](data/source-books)）。
-- `pnpm db:seed` 只预置 `preload: true` 的 3 本；其余 78 本在「词库中心」选择时由服务端下载、校验、导入，并缓存到 `data/cache/wordbooks`。
+- `main` 分支随附 85 本词书 zip 与 manifest v2（[data/source-books](data/source-books)）：81 本来自 kajweb/dict，4 本来自 lxznjy 词表（初中考纲 / 高中基础 / 高中考纲 / 高中超前，均 `preload: false`）。
+- `pnpm db:seed` 只预置 `preload: true` 的 3 本；其余 82 本在「词库中心」选择时由服务端下载、校验、导入，并缓存到 `data/cache/wordbooks`。
 - 服务端默认从 GitHub raw 读取 manifest，传输失败时回退系统 `curl` 或本地种子 zip；可用 `WORD_BOOK_MANIFEST_URL` / `WORD_BOOK_RAW_BASE` 覆盖。
 - 词库接口：`GET /api/wordbooks`、`POST /api/wordbooks/refresh`、`POST /api/wordbooks/catalog/:slug/select`。
 
@@ -162,13 +162,13 @@ docker run -d --name easily-english \
 | 高中英语词汇（正序版） | GaoZhong_2 | 3,668 | 3,665 |
 | 新东方高中词汇 | GaoZhong_3 | 2,340 | 2,340 |
 
-来源：<https://github.com/kajweb/dict>。两本 3,668 词的书各有 3 个重复词（may / march / miss 的大小写形式），按 normalized 去重后实际入库 3,665。以上 3 本为初始预置词库；完整目录包含 81 本词书（见 `data/source-books/manifest.json`）。词库数据不纳入 AGPL，权利归原方，详见 [data/source-books/README.md](data/source-books/README.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+来源：以上 3 本来自 <https://github.com/kajweb/dict>。两本 3,668 词的书各有 3 个重复词（may / march / miss 的大小写形式），按 normalized 去重后实际入库 3,665。以上 3 本为初始预置词库；完整目录包含 85 本词书（见 `data/source-books/manifest.json`），其中 81 本来自 kajweb/dict，另 4 本来自 lxznjy 提供的词表：初中考纲词库（lxznjy-13-chuzhong-kaogang，源 2,150 / 实际 2,149）、高中基础词库（lxznjy-15-gaozhong-jichu，2,912）、高中考纲词库（lxznjy-16-gaozhong-kaogang，4,000）、高中超前词库（lxznjy-17-gaozhong-chaoqian，4,952），均 `preload: false`。词库数据不纳入 AGPL，权利归原方，详见 [data/source-books/README.md](data/source-books/README.md) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ## 数据源
 
-- 发音：有道 `dictvoice`、百度 `gettts`、爱词霸词条页音频（服务端代理 + 缓存）。自动顺序：有道 → 百度 → 爱词霸 → 浏览器 TTS。
+- 发音：lxznjy 词表配套 OSS 英文单词音频（美音，按单词拼直链；仅英文，无中文朗读）、有道 `dictvoice`、百度 `gettts`、爱词霸词条页音频（服务端代理 + 缓存）。自动顺序：词书朗读 → 有道 → 百度 → 爱词霸 → 浏览器 TTS；不可用时自动回退下一来源。
 - 释义：爱词霸 / 百度 / 有道，后端适配器归一化；自动顺序：爱词霸 → 百度 → 有道 → 本地词库。失败自动回退并标注来源。
-- 设置里可以分别固定选择发音源和释义源；AI 释义本期不接入。
+- 设置里可以分别固定选择发音源（自动 / 词书朗读 / 有道 / 百度 / 爱词霸）和释义源；固定某源时优先该源，失败仍回退其余在线源；词书朗读固定为美音；AI 释义本期不接入。
 - 第三方站点接口可能变更或限流，失败时回退，不阻塞学习；不绕过登录 / 验证码。
 
 ## 目录
@@ -178,7 +178,7 @@ apps/web          React 前端
 apps/api          Fastify + SQLite 后端
 packages/shared   纯领域算法（21 天排期、120 抽样、日期、词表解析）与测试
 scripts          版本发布辅助脚本
-data/source-books 81 本词书 zip 与 manifest
+data/source-books 85 本词书 zip 与 manifest
 data/cache       服务端词库缓存（gitignored）
 e2e              Playwright 端到端测试
 .github/workflows CI 与 Release 工作流
@@ -214,5 +214,5 @@ docker-entrypoint.sh  容器启动与首次自动初始化
 Copyright (c) 2026 Easily English Learning contributors.
 
 - 本项目代码与原创文档采用 **AGPL-3.0-only**（GNU Affero General Public License v3.0）；全文见 [LICENSE](LICENSE)。通过修改版本提供网络服务时，按 AGPL 要求需向用户提供对应源代码。
-- 第三方内容（随仓库分发的词库数据、词典 / 发音站点数据、测试 fixture、字体、设计规则参考与依赖）不适用本项目许可，权利归各自权利人；详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
-- 本项目与有道、百度、爱词霸、kajweb 等第三方无关联、未获其背书；对外部署前请自行确认数据源使用条款。
+- 第三方内容（随仓库分发的词库数据、lxznjy 词表及其配套 OSS 音频、词典 / 发音站点数据、测试 fixture、字体、设计规则参考与依赖）不适用本项目许可，权利归各自权利人；详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+- 本项目与有道、百度、爱词霸、kajweb、lxznjy 等第三方无关联、未获其背书；对外部署前请自行确认数据源使用条款。

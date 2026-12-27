@@ -1,4 +1,4 @@
-import type { Accent, SourceChoice } from '../providers/dictionary.ts';
+import type { Accent, AudioSourceChoice, SourceChoice } from '../providers/dictionary.ts';
 
 export type Theme = 'light' | 'dark';
 export type SessionKind = 'learn' | 'review' | 'anti';
@@ -24,7 +24,7 @@ export interface UserRow {
 export interface SettingsRow {
   user_id: number;
   current_bank_id: number | null;
-  audio_source: SourceChoice;
+  audio_source: AudioSourceChoice;
   explain_source: SourceChoice;
   accent: Accent;
   theme: Theme;

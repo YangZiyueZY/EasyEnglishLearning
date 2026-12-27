@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "updatedAt": "2026-12-17T15:03:06.372842Z",
+  "updatedAt": "2026-12-27T12:32:47.132Z",
   "books": [
     {
       "slug": "gaokao-image",
@@ -1053,6 +1053,58 @@
       "sha256": "bae917195e5b9483617fa78ca21e5bb4898b80f49e92510a2dc1056adc4e1c51",
       "fileSize": 139130,
       "wordCount": 330,
+      "preload": false
+    },
+    {
+      "slug": "lxznjy-13-chuzhong-kaogang",
+      "title": "初中考纲词库",
+      "description": "初中考纲词库，含音标与中文释义。",
+      "sourceBookId": "LXZNJY_13",
+      "sortOrder": 82,
+      "version": "2026-12-27",
+      "zipUrl": "data/source-books/lxznjy-13-chuzhong-kaogang.zip",
+      "sha256": "37e6025b3ae211807b6ec91cdb1c3511b0afdc265945a18ed5502f64e24506b9",
+      "fileSize": 63762,
+      "wordCount": 2149,
+      "preload": false
+    },
+    {
+      "slug": "lxznjy-15-gaozhong-jichu",
+      "title": "高中基础词库",
+      "description": "高中基础词库，含音标与中文释义。",
+      "sourceBookId": "LXZNJY_15",
+      "sortOrder": 83,
+      "version": "2026-12-27",
+      "zipUrl": "data/source-books/lxznjy-15-gaozhong-jichu.zip",
+      "sha256": "68b15ba4edc69123011f5691ecc7b3a9da8af386cf8ca90edebb9ac0336e3ece",
+      "fileSize": 85009,
+      "wordCount": 2912,
+      "preload": false
+    },
+    {
+      "slug": "lxznjy-16-gaozhong-kaogang",
+      "title": "高中考纲词库",
+      "description": "高中考纲词库，含音标与中文释义。",
+      "sourceBookId": "LXZNJY_16",
+      "sortOrder": 84,
+      "version": "2026-12-27",
+      "zipUrl": "data/source-books/lxznjy-16-gaozhong-kaogang.zip",
+      "sha256": "f96f229490cf443530992e3618806fd37925549ba2062f1a55831edfb4872677",
+      "fileSize": 120949,
+      "wordCount": 4000,
+      "preload": false
+    },
+    {
+      "slug": "lxznjy-17-gaozhong-chaoqian",
+      "title": "高中超前词库",
+      "description": "高中超前词库，含音标与中文释义。",
+      "sourceBookId": "LXZNJY_17",
+      "sortOrder": 85,
+      "version": "2026-12-27",
+      "zipUrl": "data/source-books/lxznjy-17-gaozhong-chaoqian.zip",
+      "sha256": "22657a23f9cc1bf9a36883c88ee725bc3928106f9a66ced6dceb8d67d743f90a",
+      "fileSize": 152728,
+      "wordCount": 4952,
       "preload": false
     }
   ]

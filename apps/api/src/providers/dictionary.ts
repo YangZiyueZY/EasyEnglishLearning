@@ -16,6 +16,7 @@ import {
 import type {
   Accent,
   AudioSource,
+  AudioSourceChoice,
   DictionaryDefinition,
   DictionaryExample,
   DictionaryResult,
@@ -27,6 +28,7 @@ import type {
 export type {
   Accent,
   AudioSource,
+  AudioSourceChoice,
   DictionaryDefinition,
   DictionaryExample,
   DictionaryResult,
@@ -43,8 +45,8 @@ export interface AudioFetchResult {
 
 /** Canonical online order for dictionary explanations (auto starts with iciba). */
 export const LOOKUP_ONLINE_ORDER: readonly OnlineSource[] = ['iciba', 'baidu', 'youdao'];
-/** Canonical online order for pronunciation audio (auto starts with youdao). */
-export const AUDIO_ONLINE_ORDER: readonly OnlineSource[] = ['youdao', 'baidu', 'iciba'];
+/** Canonical online order for pronunciation audio (auto starts with the lxznjy word audio). */
+export const AUDIO_ONLINE_ORDER: readonly AudioSource[] = ['lxznjy', 'youdao', 'baidu', 'iciba'];
 
 const LOOKUP_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const AUDIO_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -63,11 +65,17 @@ export function normalizeSource(source: unknown): SourceChoice {
   return source === 'iciba' || source === 'baidu' || source === 'youdao' ? source : 'auto';
 }
 
+export function normalizeAudioSource(source: unknown): AudioSourceChoice {
+  return source === 'iciba' || source === 'baidu' || source === 'youdao' || source === 'lxznjy'
+    ? source
+    : 'auto';
+}
+
 export function normalizeAccent(accent: unknown): Accent {
   return accent === 'uk' ? 'uk' : 'us';
 }
 
-function orderSources<T extends OnlineSource>(source: SourceChoice, canonical: readonly T[]): T[] {
+function orderSources<T extends string>(source: string, canonical: readonly T[]): T[] {
   const list = canonical.slice();
   if (source !== 'auto' && (canonical as readonly string[]).includes(source)) {
     const chosen = source as T;
@@ -80,7 +88,7 @@ export function lookupOrder(source: SourceChoice): OnlineSource[] {
   return orderSources(source, LOOKUP_ONLINE_ORDER);
 }
 
-export function audioOrder(source: SourceChoice): OnlineSource[] {
+export function audioOrder(source: AudioSourceChoice): AudioSource[] {
   return orderSources(source, AUDIO_ONLINE_ORDER);
 }
 
@@ -407,13 +415,14 @@ function looksLikeAudio(data: Buffer): boolean {
 
 async function downloadAudio(
   url: string,
-  referer: string,
+  referer?: string,
 ): Promise<{ data: Buffer; contentType: string } | null> {
+  const headers: Record<string, string> = {
+    Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.5',
+  };
+  if (referer) headers.Referer = referer;
   const res = await fetchWithTimeout(url, {
-    headers: {
-      Referer: referer,
-      Accept: 'audio/mpeg,audio/*;q=0.9,*/*;q=0.5',
-    },
+    headers,
   });
   if (!res.ok) return null;
   const contentTypeRaw = (res.headers.get('content-type') ?? '').toLowerCase();
@@ -476,21 +485,26 @@ async function fetchIcibaAudio(
   return null;
 }
 
+export function buildLxznjyAudioUrl(word: string): string {
+  const cleaned = word.replace(/\?/g, '');
+  return `https://assets-lingxue-words.oss-cn-hangzhou.aliyuncs.com/voices/words/us/${encodeURIComponent(cleaned)}@1x.mp3`;
+}
+
 /**
  * Fetch pronunciation audio bytes. Order: requested source first
- * (auto: youdao -> baidu -> iciba), then other online sources. Results are
+ * (auto: lxznjy -> youdao -> baidu -> iciba), then other online sources. Results are
  * cached under data/cache/audio. Returns null when every source fails.
  */
 export async function fetchAudio(
   db: DB,
   word: string,
-  source: SourceChoice,
+  source: AudioSourceChoice,
   accent: Accent,
 ): Promise<AudioFetchResult | null> {
   const raw = typeof word === 'string' ? word.trim() : '';
   if (!raw) return null;
   const normalized = raw.toLowerCase();
-  const requestedSource = normalizeSource(source);
+  const requestedSource = normalizeAudioSource(source);
   const normAccent = normalizeAccent(accent);
   const order = audioOrder(requestedSource);
 
@@ -501,7 +515,9 @@ export async function fetchAudio(
         return { data: cached, contentType: 'audio/mpeg', source: src };
       }
       let fetched: { data: Buffer; contentType: string } | null = null;
-      if (src === 'youdao') {
+      if (src === 'lxznjy') {
+        fetched = await downloadAudio(buildLxznjyAudioUrl(raw));
+      } else if (src === 'youdao') {
         const param = lookupLocalAudioParam(db, normalized, normAccent) ?? raw;
         fetched = await downloadAudio(
           buildYoudaoAudioUrl(param, normAccent),

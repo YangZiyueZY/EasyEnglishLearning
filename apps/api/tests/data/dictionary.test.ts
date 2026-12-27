@@ -3,6 +3,7 @@ import { initDb, type DB } from '../../src/db/client.ts';
 import {
   DictionaryLookupError,
   audioOrder,
+  buildLxznjyAudioUrl,
   lookupDictionary,
   lookupOrder,
 } from '../../src/providers/dictionary.ts';
@@ -104,9 +105,18 @@ describe('source ordering helpers', () => {
     expect(lookupOrder('iciba')).toEqual(['iciba', 'baidu', 'youdao']);
     expect(lookupOrder('baidu')).toEqual(['baidu', 'iciba', 'youdao']);
     expect(lookupOrder('youdao')).toEqual(['youdao', 'iciba', 'baidu']);
-    expect(audioOrder('auto')).toEqual(['youdao', 'baidu', 'iciba']);
-    expect(audioOrder('baidu')).toEqual(['baidu', 'youdao', 'iciba']);
-    expect(audioOrder('iciba')).toEqual(['iciba', 'youdao', 'baidu']);
+    expect(audioOrder('auto')).toEqual(['lxznjy', 'youdao', 'baidu', 'iciba']);
+    expect(audioOrder('lxznjy')).toEqual(['lxznjy', 'youdao', 'baidu', 'iciba']);
+    expect(audioOrder('youdao')).toEqual(['youdao', 'lxznjy', 'baidu', 'iciba']);
+    expect(audioOrder('baidu')).toEqual(['baidu', 'lxznjy', 'youdao', 'iciba']);
+    expect(audioOrder('iciba')).toEqual(['iciba', 'lxznjy', 'youdao', 'baidu']);
+  });
+
+  it('builds lxznjy word audio URLs with encoded words', () => {
+    const base = 'https://assets-lingxue-words.oss-cn-hangzhou.aliyuncs.com/voices/words/us';
+    expect(buildLxznjyAudioUrl('Spanish')).toBe(`${base}/Spanish@1x.mp3`);
+    expect(buildLxznjyAudioUrl('upside down?')).toBe(`${base}/upside%20down@1x.mp3`);
+    expect(buildLxznjyAudioUrl('Mrs.')).toBe(`${base}/Mrs.@1x.mp3`);
   });
 });
 

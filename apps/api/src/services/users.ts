@@ -1,10 +1,11 @@
 import type { DB } from '../db/client.ts';
-import type { Accent, SourceChoice } from '../providers/dictionary.ts';
+import type { Accent, AudioSourceChoice, SourceChoice } from '../providers/dictionary.ts';
 import type { BankRow, SettingsRow, Theme, UserRow } from '../lib/rows.ts';
 import type { BankApi, BootstrapResponse, SettingsApi, UserApi } from '../lib/api-types.ts';
 import { bankWordCount, getAccessibleBank, listAccessibleBanks, mapBank } from './bankAccess.ts';
 
 export const SOURCE_CHOICES: readonly SourceChoice[] = ['auto', 'iciba', 'baidu', 'youdao'];
+export const AUDIO_SOURCE_CHOICES: readonly AudioSourceChoice[] = ['auto', 'iciba', 'baidu', 'youdao', 'lxznjy'];
 export const ACCENT_CHOICES: readonly Accent[] = ['us', 'uk'];
 export const THEME_CHOICES: readonly Theme[] = ['light', 'dark'];
 
@@ -92,7 +93,7 @@ export function getBootstrap(db: DB, userId: number, nowIso: string): BootstrapR
 
 export interface SettingsPatch {
   currentBankId?: number | null;
-  audioSource?: SourceChoice;
+  audioSource?: AudioSourceChoice;
   explainSource?: SourceChoice;
   accent?: Accent;
   theme?: Theme;

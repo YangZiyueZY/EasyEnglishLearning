@@ -8,7 +8,7 @@ import { updateSettings } from '../services/users.ts';
 
 const settingsPatchSchema = z.object({
   currentBankId: z.number().int().positive().nullable().optional(),
-  audioSource: z.enum(['auto', 'iciba', 'baidu', 'youdao']).optional(),
+  audioSource: z.enum(['auto', 'iciba', 'baidu', 'youdao', 'lxznjy']).optional(),
   explainSource: z.enum(['auto', 'iciba', 'baidu', 'youdao']).optional(),
   accent: z.enum(['us', 'uk']).optional(),
   theme: z.enum(['light', 'dark']).optional(),

@@ -195,16 +195,28 @@ describe('manifest v2', () => {
     // The official catalog lists every book from the source repo, while only
     // the preloaded set is seeded locally. All listed zips must be present and
     // match their declared size/hash so the server can download them on demand.
-    expect(manifest.books).toHaveLength(81);
+    expect(manifest.books).toHaveLength(85);
     const preloaded = manifest.books.filter((book) => book.preload === true);
     expect(preloaded).toHaveLength(3);
     expect(manifest.books.slice(0, 3).map((book) => book.slug)).toEqual(EXPECTED_BOOKS.map((b) => b.slug));
     EXPECTED_BOOKS.forEach((expected, index) => {
       expect(manifest.books[index]).toEqual({ ...expected, version: '2026-12-17', preload: true });
     });
-    manifest.books.slice(3).forEach((book) => {
+    manifest.books.slice(3, 81).forEach((book) => {
       expect(book.preload).toBe(false);
       expect(book.version).toBe('2026-12-17');
+      expect(book.wordCount).toBeGreaterThan(0);
+    });
+    const added = manifest.books.slice(81);
+    expect(added.map((book) => book.slug)).toEqual([
+      'lxznjy-13-chuzhong-kaogang',
+      'lxznjy-15-gaozhong-jichu',
+      'lxznjy-16-gaozhong-kaogang',
+      'lxznjy-17-gaozhong-chaoqian',
+    ]);
+    added.forEach((book) => {
+      expect(book.preload).toBe(false);
+      expect(book.version).toBe('2026-12-27');
       expect(book.wordCount).toBeGreaterThan(0);
     });
     manifest.books.forEach((book) => {
@@ -240,7 +252,7 @@ describe('manifest v2', () => {
       ]) {
         expect(book).toHaveProperty(field);
       }
-      expect(book.version).toBe('2026-12-17');
+      expect(['2026-12-17', '2026-12-27']).toContain(book.version);
       expect(String(book.zipUrl).startsWith('data/source-books/')).toBe(true);
     }
   });
