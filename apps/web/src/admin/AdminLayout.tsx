@@ -7,6 +7,7 @@ import { Glyph } from '../components/Glyph';
 const ADMIN_NAV = [
   { to: '/admin', end: true, eyebrow: 'OVERVIEW', label: '总览', glyph: 'grid' as const },
   { to: '/admin/users', end: false, eyebrow: 'ACCOUNTS', label: '账号管理', glyph: 'users' as const },
+  { to: '/admin/ai', end: false, eyebrow: 'DEFAULT AI', label: '默认 AI', glyph: 'sparkles' as const },
   { to: '/admin/settings', end: false, eyebrow: 'SITE', label: '网站设置', glyph: 'sliders' as const },
 ];
 

@@ -49,7 +49,7 @@ describe('AiSettingsPage', () => {
 
     expect(screen.getByRole('heading', { name: 'AI 识图设置' })).toBeTruthy();
     expect(container.querySelectorAll('input[name="ai-provider"]').length).toBe(7);
-    expect(screen.getByRole('heading', { name: '只保存在此浏览器' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: '本地配置优先' })).toBeTruthy();
     expect(container.textContent).toContain(AI_CONFIG_STORAGE_KEY);
 
     const keyInput = container.querySelector('#ai-api-key') as HTMLInputElement;
@@ -66,9 +66,9 @@ describe('AiSettingsPage', () => {
       expect(container.querySelector('#ai-model-select')).toBeTruthy();
     });
     expect(fetchMock).toHaveBeenCalled();
-    const callUrl = String((fetchMock.mock.calls[0] as unknown[])[0]);
-    expect(callUrl).toBe('https://api.openai.com/v1/models');
-    expect(callUrl).not.toContain('sk-ui-test');
+    const urls = fetchMock.mock.calls.map((call) => String((call as unknown[])[0]));
+    expect(urls).toContain('https://api.openai.com/v1/models');
+    expect(urls.every((url) => !url.includes('sk-ui-test'))).toBe(true);
     const select = container.querySelector('#ai-model-select') as HTMLButtonElement;
     expect(select).toBeTruthy();
     fireEvent.click(select);
@@ -118,7 +118,8 @@ describe('AiSettingsPage', () => {
     fireEvent.keyDown(select, { key: 'Escape' });
     expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(1);
     const urls = fetchMock.mock.calls.map((call) => String((call as unknown[])[0]));
-    expect(urls.every((url) => url === 'https://api.deepseek.com/models')).toBe(true);
+    expect(urls.filter((url) => url === 'https://api.deepseek.com/models').length).toBeGreaterThanOrEqual(1);
+    expect(urls.every((url) => url === 'https://api.deepseek.com/models' || url === '/api/ai/defaults')).toBe(true);
     expect(urls.every((url) => !url.includes('sk-ds-ui'))).toBe(true);
   });
 
@@ -146,16 +147,17 @@ describe('AiSettingsPage', () => {
 });
 
 describe('ImageExtractDialog', () => {
-  it('未配置本地 AI 时显示说明与前往 AI 配置的链接，关闭时调用 onClose', () => {
+  it('未配置本地 AI 且站点默认不可用时显示说明与前往 AI 配置的链接，关闭时调用 onClose', async () => {
     const onClose = vi.fn();
     const onAddWords = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => fakeResponse({ defaults: { available: false, providerId: null, model: null } })));
     render(
       <MemoryRouter>
         <ImageExtractDialog open onClose={onClose} onAddWords={onAddWords} />
       </MemoryRouter>,
     );
 
-    expect(screen.getByText(/AI 配置未完成/)).toBeTruthy();
+    expect(await screen.findByText(/AI 配置未完成/)).toBeTruthy();
     const link = screen.getByRole('link', { name: '前往 AI 配置' });
     expect(link.getAttribute('href')).toBe('/wordbooks/ai');
     expect(screen.getByRole('dialog', { name: '图片识词' })).toBeTruthy();
@@ -165,5 +167,19 @@ describe('ImageExtractDialog', () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onAddWords).not.toHaveBeenCalled();
     expect(window.localStorage.getItem(AI_CONFIG_STORAGE_KEY)).toBeNull();
+  });
+
+  it('本地未配置而管理员默认可用时展示服务端代理来源', async () => {
+    const onClose = vi.fn();
+    vi.stubGlobal('fetch', vi.fn(async () => fakeResponse({ defaults: { available: true, providerId: 'deepseek', model: 'deepseek-chat' } })));
+    render(
+      <MemoryRouter>
+        <ImageExtractDialog open onClose={onClose} onAddWords={vi.fn()} />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByText('管理员默认配置 · 经本站服务端代理')).toBeTruthy();
+    expect(screen.getByText('DeepSeek · deepseek-chat')).toBeTruthy();
+    expect(screen.queryByText(/AI 配置未完成/)).toBeNull();
+    expect(screen.getByText(/图片会经本站服务端转发给管理员配置的 AI 提供商/)).toBeTruthy();
   });
 });

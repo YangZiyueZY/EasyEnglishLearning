@@ -278,3 +278,114 @@ export interface AdminSiteSettings {
   updatedAt: string;
 }
 export type AdminSiteSettingsPatch = Partial<Omit<AdminSiteSettings, 'updatedAt'>>;
+
+/* ---------- 站点默认 AI 配置（后端代理，Key 不下发） ---------- */
+export type AiProviderName = 'openai' | 'anthropic' | 'gemini' | 'deepseek' | 'qwen' | 'zhipu' | 'custom';
+export interface AdminAiSettings {
+  enabled: boolean;
+  providerId: AiProviderName;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+  updatedAt: string;
+}
+export interface AdminAiSettingsPatch {
+  enabled?: boolean;
+  providerId?: AiProviderName;
+  baseUrl?: string;
+  model?: string;
+  apiKey?: string;
+  clearApiKey?: boolean;
+}
+export interface SiteAiDefaults {
+  available: boolean;
+  providerId: AiProviderName | null;
+  model: string | null;
+}
+export interface SiteAiExtractResponse {
+  text: string;
+  model: string;
+  providerId: AiProviderName;
+}
+
+/* ---------- 管理后台：用户学习进度 ---------- */
+export type ProgressWordStatus = 'known' | 'to_learn' | 'learning' | 'learned';
+export type ProgressStatusFilter = '' | ProgressWordStatus;
+export interface AdminProgressSummary {
+  totalTracked: number;
+  known: number;
+  toLearn: number;
+  learning: number;
+  learned: number;
+  banksWithProgress: number;
+  activeSessions: number;
+}
+export interface AdminProgressBank {
+  id: number;
+  title: string;
+  kind: BankKind;
+  wordCount: number;
+  tracked: number;
+  known: number;
+  toLearn: number;
+  learning: number;
+  learned: number;
+}
+export interface AdminProgressWord {
+  id: number;
+  wordId: number;
+  bankId: number;
+  bankTitle: string;
+  headword: string;
+  phoneticUs: string | null;
+  phoneticUk: string | null;
+  meaningZh: string;
+  pos: string | null;
+  status: ProgressWordStatus;
+  firstQueuedAt: string | null;
+  firstHeardAt: string | null;
+  learnedOn: string | null;
+  learnedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export interface AdminProgressUser {
+  id: number;
+  username: string;
+  role: UserRole;
+  disabled: boolean;
+  timezone: string;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+export interface AdminUserProgressResponse {
+  user: AdminProgressUser;
+  summary: AdminProgressSummary;
+  banks: AdminProgressBank[];
+  words: AdminProgressWord[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  filters: { bankId: number | null; status: ProgressStatusFilter; q: string };
+}
+export interface AdminProgressCandidateWord {
+  id: number;
+  headword: string;
+  phoneticUs: string | null;
+  phoneticUk: string | null;
+  meaningZh: string;
+  pos: string | null;
+}
+export interface AdminProgressCandidatesResponse {
+  bank: { id: number; title: string; kind: BankKind; wordCount: number };
+  words: AdminProgressCandidateWord[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  filters: { q: string };
+}
+export interface AdminProgressAddInput { bankId: number; wordIds: number[]; status: 'known'; }
+export interface AdminProgressAddResponse { ok: true; added: number; skipped: number; summary: AdminProgressSummary; }
+export interface AdminProgressRemoveResponse { ok: true; removed: number; summary: AdminProgressSummary; }

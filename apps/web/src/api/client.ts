@@ -7,6 +7,9 @@ import type {
   EnrichCustomBankResult, ImportCustomBankResult, SelectCatalogResponse, WordbookListResponse,
   PublicSite, User, AdminUser, AdminOverview, AdminUserListQuery, AdminUserListResponse,
   AdminUserCreateInput, AdminUserPatch, AdminSiteSettings, AdminSiteSettingsPatch,
+  AdminAiSettings, AdminAiSettingsPatch, SiteAiDefaults, SiteAiExtractResponse,
+  AdminUserProgressResponse, AdminProgressCandidatesResponse, AdminProgressAddInput,
+  AdminProgressAddResponse, AdminProgressRemoveResponse, ProgressStatusFilter,
 } from './types';
 
 export class ApiError extends Error {
@@ -289,6 +292,37 @@ export const api = {
   adminGetSettings: () => request<{ settings: AdminSiteSettings }>('/api/admin/settings'),
   adminUpdateSettings: (patch: AdminSiteSettingsPatch) =>
     request<{ settings: AdminSiteSettings }>('/api/admin/settings', { method: 'PATCH', body: patch }),
+
+  /* ---------- 管理员：默认 AI 配置与用户学习进度 ---------- */
+  adminGetAiSettings: () => request<{ settings: AdminAiSettings }>('/api/admin/ai-settings'),
+  adminUpdateAiSettings: (patch: AdminAiSettingsPatch) =>
+    request<{ settings: AdminAiSettings }>('/api/admin/ai-settings', { method: 'PATCH', body: patch }),
+  getAiDefaults: () => request<{ defaults: SiteAiDefaults }>('/api/ai/defaults'),
+  extractImageWithSiteAi: (imageBase64: string, mimeType: string) =>
+    request<SiteAiExtractResponse>('/api/ai/extract', { method: 'POST', body: { imageBase64, mimeType } }),
+  adminGetUserProgress: (id: number, query: {
+    bankId?: number; status?: ProgressStatusFilter; q?: string; page?: number; limit?: number;
+  } = {}) => {
+    const q = new URLSearchParams();
+    if (query.bankId) q.set('bankId', String(query.bankId));
+    if (query.status) q.set('status', query.status);
+    if (query.q) q.set('q', query.q);
+    if (query.page !== undefined) q.set('page', String(query.page));
+    if (query.limit !== undefined) q.set('limit', String(query.limit));
+    const qs = q.toString();
+    return request<AdminUserProgressResponse>(`/api/admin/users/${id}/progress${qs ? `?${qs}` : ''}`);
+  },
+  adminGetProgressCandidates: (id: number, query: { bankId: number; q?: string; page?: number; limit?: number }) => {
+    const q = new URLSearchParams({ bankId: String(query.bankId) });
+    if (query.q) q.set('q', query.q);
+    if (query.page !== undefined) q.set('page', String(query.page));
+    if (query.limit !== undefined) q.set('limit', String(query.limit));
+    return request<AdminProgressCandidatesResponse>(`/api/admin/users/${id}/progress/candidates?${q.toString()}`);
+  },
+  adminAddProgressWords: (id: number, input: AdminProgressAddInput) =>
+    request<AdminProgressAddResponse>(`/api/admin/users/${id}/progress/words`, { method: 'POST', body: input }),
+  adminRemoveProgressWord: (id: number, wordId: number) =>
+    request<AdminProgressRemoveResponse>(`/api/admin/users/${id}/progress/words/${wordId}`, { method: 'DELETE' }),
 };
 
 export type { Bank };

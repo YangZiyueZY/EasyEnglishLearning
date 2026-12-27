@@ -7,14 +7,19 @@ import {
   compressImageToJpeg,
   errorMessage,
   extractWordsWithConfig,
+  extractWordsWithSiteAi,
   getActiveRuntime,
+  getProviderDef,
   isAbortError,
+  loadSiteAiDefaults,
   markExistingWords,
   readAiConfig,
   subscribeAiConfig,
   type ActiveRuntime,
   type ExtractedWords,
   type PreparedImage,
+  type ProviderId,
+  type SiteAiDefaults,
   type WordCandidate,
 } from '../ai';
 import '../styles/ai.css';
@@ -29,6 +34,8 @@ export interface ImageExtractDialogProps {
 }
 
 type Phase = 'idle' | 'compressing' | 'extracting' | 'done' | 'error';
+/** local = 浏览器本地配置直连；site = 管理员默认配置（本站服务端代理，Key 永不下发）。 */
+type ExtractSource = 'local' | 'site';
 
 const EMPTY_EXISTING: readonly string[] = [];
 
@@ -39,10 +46,11 @@ function formatBytes(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-function ImagePreview({ image, onReplace, replaceDisabled }: {
+function ImagePreview({ image, onReplace, replaceDisabled, viaServer }: {
   image: PreparedImage;
   onReplace?: () => void;
   replaceDisabled?: boolean;
+  viaServer?: boolean;
 }) {
   return (
     <div className="ai-preview">
@@ -54,7 +62,11 @@ function ImagePreview({ image, onReplace, replaceDisabled }: {
           <span>{formatBytes(image.bytes)}</span>
           <span>原图 {formatBytes(image.originalBytes)}</span>
         </div>
-        <p className="ai-preview__note">已在本机压缩；图片只存在于当前页面内存，关闭弹窗后即丢弃。</p>
+        <p className="ai-preview__note">
+          {viaServer
+            ? '已在本机压缩；图片仅用于本次识别，会经本站服务端转发给管理员配置的 AI 提供商，不保存。'
+            : '已在本机压缩；图片只存在于当前页面内存，关闭弹窗后即丢弃。'}
+        </p>
         {onReplace && (
           <button type="button" className="btn btn--ghost btn--sm" onClick={onReplace} disabled={replaceDisabled}>
             <Glyph name="refresh" size={15} /> 换一张
@@ -67,6 +79,8 @@ function ImagePreview({ image, onReplace, replaceDisabled }: {
 
 export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }: ImageExtractDialogProps) {
   const [runtime, setRuntime] = useState<ActiveRuntime | null>(() => (open ? getActiveRuntime(readAiConfig()) : null));
+  /** null = 正在读取站点默认摘要；接口失败会得到 available=false 的摘要，不会影响本地路径。 */
+  const [siteDefaults, setSiteDefaults] = useState<SiteAiDefaults | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [prepared, setPrepared] = useState<PreparedImage | null>(null);
   const [extracted, setExtracted] = useState<ExtractedWords | null>(null);
@@ -76,6 +90,8 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
   const [modelLabel, setModelLabel] = useState('');
+  const [activeSource, setActiveSource] = useState<ExtractSource | null>(null);
+  const [resultProviderId, setResultProviderId] = useState<ProviderId | null>(null);
 
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -85,6 +101,9 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
   const busyAddRef = useRef(false);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+
+  const siteDefaultsRef = useRef<SiteAiDefaults | null>(siteDefaults);
+  siteDefaultsRef.current = siteDefaults;
 
   const existingList = existingWords ?? EMPTY_EXISTING;
   const existingRef = useRef<readonly string[]>(existingList);
@@ -108,6 +127,8 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     setAddBusy(false);
     setAddError(null);
     setModelLabel('');
+    setActiveSource(null);
+    setResultProviderId(null);
   }, []);
 
   const handleClose = useCallback(() => {
@@ -115,19 +136,28 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     onCloseRef.current();
   }, [resetState]);
 
-  // 打开时读取本地 AI 配置并订阅变化；关闭时清空图片与识别结果（图片不持久化）。
+  // 打开时读取本地 AI 配置与管理员默认摘要，并订阅本地变化；关闭时清空图片与识别结果（图片不持久化）。
   useEffect(() => {
     if (!open) {
       resetState();
       setRuntime(null);
+      setSiteDefaults(null);
       return;
     }
     resetState();
     setRuntime(getActiveRuntime(readAiConfig()));
+    setSiteDefaults(null);
+    let cancelled = false;
+    void loadSiteAiDefaults().then((defaults) => {
+      if (!cancelled) setSiteDefaults(defaults);
+    });
     const unsubscribe = subscribeAiConfig(() => {
       setRuntime(getActiveRuntime(readAiConfig()));
     });
-    return unsubscribe;
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
   }, [open, resetState]);
 
   // 组件卸载时中止仍在进行的浏览器请求。
@@ -147,8 +177,19 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
 
   const existsCount = candidates.filter((item) => item.exists).length;
   const selectableCount = candidates.length - existsCount;
-  const ready = !!runtime && runtime.ready;
-  const hasMain = !!runtime && (runtime.ready || prepared !== null);
+  const siteAvailable = !!siteDefaults && siteDefaults.available && !!siteDefaults.providerId && !!siteDefaults.model;
+  // 本地完整配置优先；否则才使用管理员默认（经本站服务端代理）。两者不静默互切。
+  const decidedSource: ExtractSource | null = runtime?.ready ? 'local' : siteAvailable ? 'site' : null;
+  const displaySource: ExtractSource | null = activeSource ?? decidedSource;
+  const ready = decidedSource !== null;
+  const hasMain = !!displaySource || prepared !== null;
+  const readingSiteDefaults = !!runtime && !runtime.ready && siteDefaults === null;
+  const providerName = displaySource === 'site'
+    ? (resultProviderId
+      ? getProviderDef(resultProviderId).name
+      : siteDefaults?.providerId ? getProviderDef(siteDefaults.providerId).name : '管理员默认 AI')
+    : runtime?.def.name ?? 'AI';
+  const fallbackModel = displaySource === 'site' ? (siteDefaults?.model ?? '') : (runtime?.model ?? '');
 
   // 词库已有词变化时，把已变成“已存在”的词从勾选里移除。
   useEffect(() => {
@@ -165,7 +206,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     });
   }, [candidates, extracted]);
 
-  const runExtraction = useCallback(async (image: PreparedImage, currentRuntime: ActiveRuntime) => {
+  const runExtraction = useCallback(async (image: PreparedImage, source: ExtractSource, initialModel: string) => {
     const previous = abortRef.current;
     if (previous) previous.abort();
     const controller = new AbortController();
@@ -173,15 +214,20 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
 
+    setActiveSource(source);
+    setResultProviderId(null);
     setPhase('extracting');
     setError(null);
     setAddError(null);
     setExtracted(null);
     setSelected(new Set<string>());
-    setModelLabel(currentRuntime.model);
+    setModelLabel(initialModel);
 
     try {
-      const result = await extractWordsWithConfig(readAiConfig(), image, controller.signal);
+      // 本地完整配置走浏览器直连；仅站点默认路径会请求 /api/ai/extract（Key 由服务端使用，不下发）。
+      const result = source === 'site'
+        ? await extractWordsWithSiteAi(image, controller.signal)
+        : await extractWordsWithConfig(readAiConfig(), image, controller.signal);
       if (seq !== requestSeqRef.current) return;
       const nextExtracted: ExtractedWords = {
         words: result.words,
@@ -189,6 +235,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
         truncated: result.truncated,
       };
       setExtracted(nextExtracted);
+      setResultProviderId(result.providerId);
       setModelLabel(result.model);
       const initial = markExistingWords(result.words, existingRef.current);
       setSelected(new Set(initial.filter((item) => !item.exists).map((item) => item.word)));
@@ -207,7 +254,11 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     if (!open || busyAddRef.current) return;
     const currentRuntime = getActiveRuntime(readAiConfig());
     setRuntime(currentRuntime);
-    if (!currentRuntime.ready) return;
+    const site = siteDefaultsRef.current;
+    const siteReady = !!site && site.available && !!site.providerId && !!site.model;
+    const source: ExtractSource | null = currentRuntime.ready ? 'local' : siteReady ? 'site' : null;
+    if (!source) return;
+    const initialModel = source === 'local' ? currentRuntime.model : (site?.model ?? '');
 
     const previous = abortRef.current;
     if (previous) previous.abort();
@@ -215,19 +266,21 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
 
+    setActiveSource(source);
+    setResultProviderId(null);
     setPhase('compressing');
     setPrepared(null);
     setExtracted(null);
     setSelected(new Set<string>());
     setError(null);
     setAddError(null);
-    setModelLabel(currentRuntime.model);
+    setModelLabel(initialModel);
 
     try {
       const image = await compressImageToJpeg(file);
       if (seq !== requestSeqRef.current) return;
       setPrepared(image);
-      await runExtraction(image, currentRuntime);
+      await runExtraction(image, source, initialModel);
     } catch (err) {
       if (seq !== requestSeqRef.current) return;
       if (isAbortError(err)) return;
@@ -244,6 +297,9 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     }
     requestSeqRef.current += 1;
     busyAddRef.current = false;
+    const nextRuntime = getActiveRuntime(readAiConfig());
+    const site = siteDefaultsRef.current;
+    const siteReady = !!site && site.available && !!site.providerId && !!site.model;
     setPhase('idle');
     setPrepared(null);
     setExtracted(null);
@@ -252,19 +308,26 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     setDragging(false);
     setAddBusy(false);
     setAddError(null);
-    setModelLabel(runtime?.model ?? '');
+    setActiveSource(null);
+    setResultProviderId(null);
+    setModelLabel(nextRuntime.ready ? nextRuntime.model : siteReady ? (site?.model ?? '') : '');
   }
 
   function handleRetry(): void {
     if (!prepared || busyAddRef.current) return;
     const currentRuntime = getActiveRuntime(readAiConfig());
     setRuntime(currentRuntime);
-    if (!currentRuntime.ready) {
-      setError('AI 配置不完整：' + currentRuntime.problems.join('；') + '。请前往 AI 配置补全。');
+    const site = siteDefaultsRef.current;
+    const siteReady = !!site && site.available && !!site.providerId && !!site.model;
+    const source: ExtractSource | null = currentRuntime.ready ? 'local' : siteReady ? 'site' : null;
+    if (!source) {
+      const local = currentRuntime.problems.length > 0 ? '本地配置：' + currentRuntime.problems.join('；') + '。' : '本地配置尚未完整。';
+      setError('AI 配置不完整：' + local + '站点默认 AI 也不可用。请前往 AI 配置补全本地配置，或联系管理员配置站点默认 AI。');
       setPhase('error');
       return;
     }
-    void runExtraction(prepared, currentRuntime);
+    const initialModel = source === 'local' ? currentRuntime.model : (site?.model ?? '');
+    void runExtraction(prepared, source, initialModel);
   }
 
   function handleInputChange(event: ChangeEvent<HTMLInputElement>): void {
@@ -355,6 +418,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     }
   }
 
+  const viaSite = displaySource === 'site';
   let footer: ReactNode;
   if (hasMain) {
     if (phase === 'done') {
@@ -383,9 +447,9 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
         <div className="ai-foot">
           <span className="ai-foot__hint">
             {phase === 'idle'
-              ? '选择图片后才会请求 AI；图片不保存。'
+              ? (viaSite ? '选择图片后才会经本站服务端请求 AI；图片与识别结果不保存。' : '选择图片后才会请求 AI；图片不保存。')
               : phase === 'compressing' || phase === 'extracting'
-                ? '正在使用所选提供商直接请求；可随时取消。'
+                ? (viaSite ? '正在经本站服务端代理请求管理员默认 AI；可随时取消。' : '正在使用所选提供商直接请求；可随时取消。')
                 : '错误提示不会包含 API Key。'}
           </span>
           <div className="ai-foot__actions">
@@ -414,29 +478,48 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
           </div>
         )}
 
-        {runtime && !runtime.ready && !prepared && (
+        {readingSiteDefaults && !prepared && (
+          <div className="ai-status" role="status">
+            <span>正在读取站点默认 AI 配置…</span>
+          </div>
+        )}
+
+        {runtime && !decidedSource && !prepared && siteDefaults !== null && (
           <div className="ai-config-missing">
             <div className="ai-alert" role="alert">
               <div className="eyebrow">// AI 配置未完成</div>
-              <p>图片识词需要先在浏览器本地配置 AI 提供商、API Key 与模型。当前还没有可用配置：</p>
-              <ul className="ai-problem-list">
-                {runtime.problems.map((problem) => <li key={problem}>{problem}</li>)}
-              </ul>
+              <p>图片识词需要一份可用的 AI 配置：可在此浏览器填写本地 AI 配置（直接连接提供商），或联系管理员配置站点默认 AI（经本站服务端代理）。当前两者都不可用：</p>
+              {runtime.problems.length > 0 && (
+                <>
+                  <p>本地配置还缺少：</p>
+                  <ul className="ai-problem-list">
+                    {runtime.problems.map((problem) => <li key={problem}>{problem}</li>)}
+                  </ul>
+                </>
+              )}
+              <p>站点默认 AI：未配置、未启用或读取失败。</p>
             </div>
             <div className="ai-config-missing__actions">
               <Link to="/wordbooks/ai" className="btn btn--primary" onClick={handleClose}>前往 AI 配置</Link>
               <button type="button" className="btn btn--secondary" onClick={handleClose}>关闭</button>
             </div>
-            <p className="ai-dialog__footnote">AI 配置只保存在此浏览器，不会发送到易学英语服务端；识图请求由浏览器直接发往所选提供商。</p>
+            <p className="ai-dialog__footnote">本地配置只保存在此浏览器；站点默认 Key 由管理员在服务端保存，不会下发到浏览器。若已保存本地完整配置，将优先使用本地配置直连。</p>
           </div>
         )}
 
-        {runtime && hasMain && (
+        {hasMain && displaySource && (
           <>
             <div className="ai-dialog__meta">
               <span className="eyebrow">// PROVIDER</span>
-              <span className="ai-dialog__provider">{runtime.def.name} · {modelLabel || runtime.model || '未设置模型'}</span>
-              <span className="ai-dialog__local">图片只在内存中处理，不保存、不上传本项目服务器</span>
+              <span className="ai-dialog__provider">{providerName} · {modelLabel || fallbackModel || '未设置模型'}</span>
+              <span className={'ai-source-badge ai-source-badge--' + displaySource}>
+                {viaSite ? '管理员默认配置 · 经本站服务端代理' : '本地配置 · 浏览器直连'}
+              </span>
+              <span className="ai-dialog__local">
+                {viaSite
+                  ? '图片会经本站服务端转发给管理员配置的 AI 提供商，仅用于本次识别，不保存。'
+                  : '图片只在内存中处理，不保存、不上传本项目服务器。'}
+              </span>
             </div>
 
             {phase === 'idle' && (
@@ -450,13 +533,17 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
                   <div className="eyebrow">// STEP 01 · 选择图片</div>
                   <strong className="ai-dropzone__title">拍一张单词页，或把图片拖到这里</strong>
                   <p className="ai-dropzone__hint">
-                    支持 JPG / PNG / WebP 等图片；会在本机压缩为长边不超过 1600px 的 JPEG，再直接发给 {runtime.def.name} 识别英文单词。
+                    {viaSite
+                      ? `支持 JPG / PNG / WebP 等图片；会在本机压缩为长边不超过 1600px 的 JPEG，再经本站服务端转发给管理员配置的 ${providerName} 识别英文单词。`
+                      : `支持 JPG / PNG / WebP 等图片；会在本机压缩为长边不超过 1600px 的 JPEG，再直接发给 ${providerName} 识别英文单词。`}
                   </p>
                   <div className="ai-dropzone__actions">
                     <button type="button" className="btn btn--primary" onClick={openCamera}>拍照</button>
                     <button type="button" className="btn btn--secondary" onClick={openFiles}>选择图片</button>
                   </div>
-                  <p className="ai-dropzone__hint ai-dropzone__hint--small">每次只处理一张图片；不会保存图片，也不会发给本项目后端。</p>
+                  <p className="ai-dropzone__hint ai-dropzone__hint--small">
+                    {viaSite ? '每次只处理一张图片；图片仅用于本次识别，经本站转发给 AI 提供商，不保存。' : '每次只处理一张图片；不会保存图片，也不会发给本项目后端。'}
+                  </p>
                 </div>
                 <input
                   ref={cameraInputRef}
@@ -487,20 +574,26 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
                 <div className="ai-loading__bar" aria-hidden="true" />
                 <div>
                   <strong>正在压缩图片…</strong>
-                  <p>在本机调整为 JPEG 并控制体积（长边不超过 1600px），图片不会离开浏览器内存。</p>
+                  <p>
+                    {viaSite
+                      ? '在本机调整为 JPEG 并控制体积（长边不超过 1600px）；压缩完成后会经本站服务端转发给管理员配置的 AI 提供商识别。'
+                      : '在本机调整为 JPEG 并控制体积（长边不超过 1600px），图片不会离开浏览器内存。'}
+                  </p>
                 </div>
               </div>
             )}
 
             {phase === 'extracting' && prepared && (
               <>
-                <ImagePreview image={prepared} />
+                <ImagePreview image={prepared} viaServer={viaSite} />
                 <div className="ai-loading" role="status" aria-live="polite">
                   <div className="ai-loading__bar" aria-hidden="true" />
                   <div>
                     <strong>正在识别图片中的英文单词…</strong>
                     <p>
-                      浏览器正在直接请求 {runtime.def.name}（模型 {modelLabel || runtime.model}）并等待 JSON 结果；可点击“取消”中止。
+                      {viaSite
+                        ? `正在经本站服务端使用管理员默认 AI（${providerName} · 模型 ${modelLabel || fallbackModel || '未设置'}）识别图片并等待结果；图片仅用于本次识别，不保存。可点击“取消”中止等待。`
+                        : `浏览器正在直接请求 ${providerName}（模型 ${modelLabel || fallbackModel}）并等待 JSON 结果；可点击“取消”中止。`}
                     </p>
                   </div>
                 </div>
@@ -509,12 +602,14 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
 
             {phase === 'error' && (
               <>
-                {prepared && <ImagePreview image={prepared} />}
+                {prepared && <ImagePreview image={prepared} viaServer={viaSite} />}
                 <div className="ai-alert" role="alert">
                   <div className="eyebrow">// 识别出错</div>
                   <p>{error ?? '识图失败，请重试。'}</p>
                   <p className="ai-alert__hint">
-                    如果多次出现无法连接或 CORS 错误：可换用支持官方直连的提供商，或到 AI 配置把 Base URL 改为本机代理（如 localhost 的 One-API / Ollama）；不会回落到本项目服务端。
+                    {viaSite
+                      ? '本次使用管理员默认配置（经本站服务端代理），失败时不会自动切换到本地配置。可重试或换一张图片；若持续失败，请联系管理员检查站点默认 AI 配置，或前往 AI 配置填写本地完整配置。'
+                      : '本次使用浏览器本地配置直连，失败时不会自动切换到站点默认配置。如果多次出现无法连接或 CORS 错误：可换用支持官方直连的提供商，或到 AI 配置把 Base URL 改为本机代理（如 localhost 的 One-API / Ollama）。'}
                   </p>
                 </div>
                 <div className="ai-error-actions">
@@ -532,7 +627,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
 
             {phase === 'done' && extracted && (
               <>
-                {prepared && <ImagePreview image={prepared} onReplace={chooseAnother} replaceDisabled={addBusy} />}
+                {prepared && <ImagePreview image={prepared} onReplace={chooseAnother} replaceDisabled={addBusy} viaServer={viaSite} />}
 
                 {candidates.length === 0 ? (
                   <div className="ai-empty" role="status">
@@ -606,7 +701,11 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
                       <div className="ai-alert" role="alert">
                         <div className="eyebrow">// 加入词库失败</div>
                         <p>{addError}</p>
-                        <p className="ai-alert__hint">勾选仍保留，可修正后再次点击“加入词库”；图片与识别结果不会上传到本项目服务器。</p>
+                        <p className="ai-alert__hint">
+                          {viaSite
+                            ? '勾选仍保留，可修正后再次点击“加入词库”；图片已由本站服务端转发用于识别，不保存；识别结果不会上传到本项目服务器。'
+                            : '勾选仍保留，可修正后再次点击“加入词库”；图片与识别结果不会上传到本项目服务器。'}
+                        </p>
                       </div>
                     )}
 

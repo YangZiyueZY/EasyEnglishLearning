@@ -64,6 +64,10 @@ export const ERROR_MESSAGES: Record<string, string> = {
   LAST_ADMIN_REQUIRED: '至少需要保留一个可用的管理员账号',
   INVALID_TIMEZONE: '时区无效',
   USERNAME_TAKEN: '用户名已被占用',
+  AI_DEFAULT_NOT_CONFIGURED: '站点尚未配置可用的默认 AI 服务',
+  AI_UPSTREAM_FAILED: 'AI 服务暂时不可用，请稍后重试',
+  AI_UPSTREAM_TIMEOUT: 'AI 服务响应超时，请稍后重试',
+  IMAGE_TOO_LARGE: '图片过大，请压缩后重试',
 };
 
 export function appError(status: number, code: string, message?: string, details?: unknown): AppError {

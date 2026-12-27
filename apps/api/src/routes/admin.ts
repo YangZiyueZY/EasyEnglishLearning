@@ -13,6 +13,9 @@ import { ensureSettings, mapUser } from '../services/users.ts';
 import {
   ensureSiteSettings, getPublicSite, isValidTimezone, updateSiteSettings, type SiteSettingsPatch,
 } from '../services/site.ts';
+import {
+  isAiProviderId, getAdminAiSettings, updateAiSettings, type AiProviderId,
+} from '../services/aiSettings.ts';
 
 const USERNAME_PATTERN = /^[A-Za-z0-9_\u4e00-\u9fff]+$/;
 
@@ -58,6 +61,21 @@ const siteSettingsSchema = z.object({
   customBanksEnabled: z.boolean().optional(),
   aiImageEnabled: z.boolean().optional(),
 }).strict();
+
+const aiSettingsPatchSchema = z.object({
+  enabled: z.boolean().optional(),
+  // Do not use z.enum here: Zod includes the received value in enum issues, which could echo an arbitrary string.
+  providerId: z.string().trim().min(1, '不支持的 AI 提供商').max(64, '不支持的 AI 提供商')
+    .refine(isAiProviderId, { message: '不支持的 AI 提供商' })
+    .transform((value) => value as AiProviderId)
+    .optional(),
+  baseUrl: z.union([z.string().trim().max(500, 'Base URL 最多 500 个字符'), z.null()]).optional(),
+  model: z.string().trim().max(200, '模型名称最多 200 个字符').optional(),
+  apiKey: z.string().trim().min(1, 'API Key 不能为空').max(512, 'API Key 最多 512 个字符').optional(),
+  clearApiKey: z.boolean().optional(),
+}).strict().refine((value) => !(value.apiKey !== undefined && value.clearApiKey !== undefined), {
+  message: 'apiKey 与 clearApiKey 不能同时提交',
+});
 
 interface AdminUserRow {
   id: number;
@@ -381,6 +399,18 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
   app.get('/api/admin/settings', async (req) => {
     requireAdmin(req, ctx);
     return { settings: ensureSiteSettings(ctx.db, ctx.now().toISOString()) };
+  });
+
+  app.get('/api/admin/ai-settings', async (req) => {
+    requireAdmin(req, ctx);
+    return { settings: getAdminAiSettings(ctx.db, ctx.now().toISOString()) };
+  });
+
+  app.patch('/api/admin/ai-settings', async (req) => {
+    const admin = requireAdmin(req, ctx);
+    const body = parseWith(aiSettingsPatchSchema, req.body);
+    const nowIso = ctx.now().toISOString();
+    return { settings: updateAiSettings(ctx.db, body, admin.id, nowIso) };
   });
 
   app.patch('/api/admin/settings', async (req) => {

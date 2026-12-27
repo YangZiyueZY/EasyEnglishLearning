@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../../api/client';
 import type { AdminRoleFilter, AdminStatusFilter, AdminUser, AdminUserListResponse, AdminUserPatch, UserRole } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
@@ -374,6 +375,7 @@ export function AdminUsersPage() {
                       </div>
                     </div>
                     <div className="admin-user__actions">
+                      <Link to={`/admin/users/${u.id}/progress`} className="btn btn--secondary btn--sm"><Glyph name="book" size={14} /> 进度管理</Link>
                       <button type="button" className="btn btn--secondary btn--sm" onClick={() => openEdit(u)}>编辑</button>
                       <button type="button" className="btn btn--secondary btn--sm" onClick={() => openResetPassword(u)}>重置密码</button>
                       {u.disabled ? (

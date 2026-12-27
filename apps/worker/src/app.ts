@@ -9,6 +9,8 @@ import { registerHealthRoutes } from './routes/health.ts';
 import { registerSiteRoutes } from './routes/site.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import { registerAdminRoutes } from './routes/admin.ts';
+import { registerAiRoutes } from './routes/ai.ts';
+import { registerAdminProgressRoutes } from './routes/adminProgress.ts';
 import { registerSettingsRoutes } from './routes/settings.ts';
 import { registerBankRoutes } from './routes/banks.ts';
 import { registerAntiRoutes } from './routes/anti.ts';
@@ -120,6 +122,8 @@ app.use('*', async (c, next) => {
   if (!isApiPath(pathname)) return await next();
   if (pathname.startsWith('/api/custom-banks')) return await customBankBodyLimit(c, next);
   if (pathname.startsWith('/api/auth/') || pathname === '/api/admin/login') return await authBodyLimit(c, next);
+  // AI 识图路由在自身注册时设置 2 MiB 上限，需跳过全局 1 MiB 默认限制。
+  if (pathname === '/api/ai/extract') return await next();
   return await defaultBodyLimit(c, next);
 });
 
@@ -139,6 +143,8 @@ registerHealthRoutes(app);
 registerSiteRoutes(app);
 registerAuthRoutes(app);
 registerAdminRoutes(app);
+registerAiRoutes(app);
+registerAdminProgressRoutes(app);
 registerSettingsRoutes(app);
 registerBankRoutes(app);
 registerAntiRoutes(app);

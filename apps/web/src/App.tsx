@@ -19,6 +19,8 @@ import { AdminLoginPage } from './pages/admin/AdminLoginPage';
 import { AdminOverviewPage } from './pages/admin/AdminOverviewPage';
 import { AdminUsersPage } from './pages/admin/AdminUsersPage';
 import { AdminSettingsPage } from './pages/admin/AdminSettingsPage';
+import { AdminUserProgressPage } from './pages/admin/AdminUserProgressPage';
+import { AdminAiSettingsPage } from './pages/admin/AdminAiSettingsPage';
 import { RequireAdmin } from './admin/RequireAdmin';
 import { AdminLayout } from './admin/AdminLayout';
 
@@ -61,7 +63,9 @@ export function App() {
         <Route element={<AdminLayout />}>
           <Route path="/admin" element={<AdminOverviewPage />} />
           <Route path="/admin/users" element={<AdminUsersPage />} />
+          <Route path="/admin/users/:userId/progress" element={<AdminUserProgressPage />} />
           <Route path="/admin/settings" element={<AdminSettingsPage />} />
+          <Route path="/admin/ai" element={<AdminAiSettingsPage />} />
         </Route>
       </Route>
       <Route element={<RequireAuth />}>

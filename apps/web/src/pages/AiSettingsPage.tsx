@@ -17,10 +17,12 @@ import {
   getProviderDef,
   isAbortError,
   isProfileConfigured,
+  loadSiteAiDefaults,
   normalizeBaseUrl,
   profileProblems,
   readAiConfig,
   resolveProfileModel,
+  type SiteAiDefaults,
   writeAiConfig,
   type AiConfig,
   type AiProfile,
@@ -139,6 +141,7 @@ export function AiSettingsPage() {
   const [fetchState, setFetchState] = useState<FetchState>({ providerId: null, status: 'idle' });
   const [formError, setFormError] = useState<string | null>(null);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [siteDefaults, setSiteDefaults] = useState<SiteAiDefaults | null>(null);
 
   const workingRef = useRef(working);
   workingRef.current = working;
@@ -356,6 +359,12 @@ export function AiSettingsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  useEffect(() => {
+    let active = true;
+    void loadSiteAiDefaults().then((defaults) => { if (active) setSiteDefaults(defaults); });
+    return () => { active = false; };
+  }, []);
+
   const endpointMode = def.kind === 'openai'
     ? 'OpenAI 兼容（/models、/chat/completions）'
     : def.kind === 'anthropic'
@@ -368,7 +377,7 @@ export function AiSettingsPage() {
         <div>
           <div className="eyebrow">// WORD LIBRARY / AI</div>
           <h1 className="page-heading__title">AI 识图设置</h1>
-          <p className="page-heading__desc">选择 AI 提供商、填写 API Key 与模型，用于“图片识词”。所有配置只保存在此浏览器；识图请求由浏览器直接发往提供商，不经过易学英语服务端。</p>
+          <p className="page-heading__desc">这里保存你自己的本地 AI 配置，完整时优先使用并由浏览器直接请求提供商；如果本地配置不完整，图片识词可使用管理员配置的站点默认 AI（由本站服务端代理，Key 不会下发到浏览器）。</p>
         </div>
         <div className="page-heading__actions">
           <Link to="/wordbooks" className="btn btn--ghost btn--sm">
@@ -382,6 +391,22 @@ export function AiSettingsPage() {
           <div>
             <div className="eyebrow">// FEATURE DISABLED</div>
             <p>站点管理员已在后台关闭 AI 识图功能。你仍可查看、修改或清除保存在此浏览器的 AI 配置，但“图片识词”入口在主站中不可用；重新开启后即可继续使用。</p>
+          </div>
+        </div>
+      )}
+
+      {siteDefaults && (
+        <div className={'callout ' + (siteDefaults.available ? 'callout--info' : 'callout--warn')} role="status">
+          <div>
+            <div className="eyebrow">// SITE DEFAULT AI</div>
+            {siteDefaults.available && siteDefaults.providerId && siteDefaults.model ? (
+              <>
+                <p><strong>管理员已启用站点默认 AI：{getProviderDef(siteDefaults.providerId).name} · {siteDefaults.model}</strong>。本地配置完整时优先使用本地直连；本地配置不完整时，图片识词会自动经本站服务端代理使用该默认配置，API Key 永不下发。</p>
+                <p className="field__hint">下方保存你自己的完整本地配置即可覆盖站点默认；清除本地配置后会回退到管理员默认。</p>
+              </>
+            ) : (
+              <p><strong>管理员默认 AI 当前不可用。</strong>图片识词需要使用下方完整的本地配置；如果尚未配置，可填写并保存本地 AI 配置。</p>
+            )}
           </div>
         </div>
       )}
@@ -661,7 +686,7 @@ export function AiSettingsPage() {
               <div className="ai-confirm" role="alertdialog" aria-label="确认清除本地 AI 配置">
                 <div className="eyebrow">// CONFIRM CLEAR</div>
                 <p>
-                  将删除此浏览器中保存的所有 AI 配置与 API Key（键名 <code>{AI_CONFIG_STORAGE_KEY}</code>），且不可恢复；图片识词将无法使用，直到重新填写。
+                  将删除此浏览器中保存的所有本地 AI 配置与 API Key（键名 <code>{AI_CONFIG_STORAGE_KEY}</code>），且不可恢复。清除后，如果管理员已启用站点默认 AI，图片识词会改用管理员默认（经本站服务端代理）；否则需要重新填写本地配置。
                 </p>
                 <div className="ai-confirm__actions">
                   <button type="button" className="btn btn--primary btn--sm" onClick={handleClear}>确认清除</button>
@@ -675,10 +700,13 @@ export function AiSettingsPage() {
         <aside className="ai-side" aria-label="AI 配置说明">
           <section className="panel ai-panel ai-side-panel" aria-labelledby="ai-local-title">
             <div className="ai-local">
-              <div className="eyebrow">// LOCAL ONLY</div>
-              <h2 id="ai-local-title" className="panel__title">只保存在此浏览器</h2>
+              <div className="eyebrow">// LOCAL FIRST</div>
+              <h2 id="ai-local-title" className="panel__title">本地配置优先</h2>
               <p>
-                API Key 与 AI 配置写入浏览器 <code>localStorage</code>（键名 <code>{AI_CONFIG_STORAGE_KEY}</code>），不会发送到易学英语服务端，也不会随账号同步。图片识词时，浏览器会把图片直接发给所选提供商的接口；图片不保存、不上传本项目服务器。
+                你的 API Key 与 AI 配置写入浏览器 <code>localStorage</code>（键名 <code>{AI_CONFIG_STORAGE_KEY}</code>），不会发送到易学英语服务端，也不会随账号同步。本地配置完整时，浏览器会把图片直接发给所选提供商的接口，图片不保存、不上传本项目服务器。
+              </p>
+              <p>
+                本地配置不完整时，识图可改用管理员默认 AI：图片会经本站服务器转发给管理员配置的提供商并由管理员 Key 调用；站点不保存图片。管理员默认 Key 永远不会发送到你的浏览器。
               </p>
               <p className="ai-local__warn">
                 清除浏览器数据、更换设备或使用隐私模式后需要重新填写；共用设备上请注意保管 Key，使用完可点击“清除本地配置”。
@@ -690,7 +718,7 @@ export function AiSettingsPage() {
             <header className="panel__head">
               <div>
                 <div className="eyebrow">// SAVED CONFIG</div>
-                <h2 id="ai-current-title" className="panel__title">当前生效配置</h2>
+                <h2 id="ai-current-title" className="panel__title">本地已保存配置</h2>
               </div>
             </header>
             <dl className="kv">

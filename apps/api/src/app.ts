@@ -19,6 +19,8 @@ import { registerSiteRoutes } from './routes/site.ts';
 import { registerAdminRoutes } from './routes/admin.ts';
 import { registerWordbookRoutes } from './routes/wordbooks.ts';
 import { registerCustomBankRoutes } from './routes/customBanks.ts';
+import { registerAiRoutes } from './routes/ai.ts';
+import { registerAdminProgressRoutes } from './routes/adminProgress.ts';
 import { getSessionToken } from './auth/guard.ts';
 import { findUserBySessionToken } from './auth/session.ts';
 import { ensureSiteSettings } from './services/site.ts';
@@ -103,6 +105,8 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   registerPrintRoutes(app, ctx);
   registerWordbookRoutes(app, ctx);
   registerCustomBankRoutes(app, ctx);
+  registerAiRoutes(app, ctx);
+  registerAdminProgressRoutes(app, ctx);
 
   app.setNotFoundHandler((request, reply) => {
     const pathOnly = (request.url.split('?')[0] ?? '');

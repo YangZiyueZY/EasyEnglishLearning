@@ -43,6 +43,13 @@ hostname -I
 - 默认允许注册（同一局域网内拿到地址的人都能注册账号）；自己注册完成后，可登录管理后台 `/admin/login` 在「网站设置」关闭公开注册，或在首次初始化前用 `ALLOW_REGISTRATION=false pnpm start:lan`（已有账号仍可登录）。
 - 如果其他设备打不开，请检查本机防火墙是否放行 3101/tcp，以及路由器是否开启了 AP 隔离。
 
+开发模式也可以让局域网访问（带 Vite 热更新，不建议公网使用）：
+
+```bash
+pnpm dev:lan          # API: 0.0.0.0:3101 + Web: 0.0.0.0:5173
+# 其他设备打开 http://<本机局域网 IP>:5173
+```
+
 生产构建 / 本地单进程运行：
 
 ```bash
@@ -55,6 +62,7 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 | 命令 | 作用 |
 |---|---|
 | `pnpm dev:api` / `pnpm dev:web` | 分开启动后端 / 前端 |
+| `pnpm dev:lan` | 开发模式（Vite HMR）同时监听局域网：3101 + 5173 |
 | `pnpm start:lan` | 生产模式启动并监听 `0.0.0.0`，供局域网其他设备访问 |
 | `pnpm db:reset` | 清空 data/ 下数据库并重新建表（会丢失账号和学习记录） |
 | `pnpm import:wordbooks` | 只导入词库（幂等） |
@@ -64,7 +72,7 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 | `pnpm typecheck` | 全部 workspace 的类型检查（含 Worker：`pnpm typecheck:worker`） |
 | `pnpm e2e` | Playwright 端到端（需 API 已启动 + 已构建前端；见 e2e/README.md） |
 
-环境变量见 `.env.example`：`PORT`、`HOST`、`DATABASE_PATH`、`APP_ORIGIN`、`ALLOW_REGISTRATION`、`INVITE_CODE`、`DEFAULT_TIMEZONE`、`CHROMIUM_PATH`、`WORD_BOOK_MANIFEST_URL`、`WORD_BOOK_RAW_BASE`、`WORD_BOOK_MANIFEST_TTL_MS`、`WORD_BOOK_DOWNLOAD_TIMEOUT_MS` 等。其中注册/邀请码/默认时区是站点设置首次初始化时的默认值，运行时由管理后台「网站设置」管理。AI 提供商/API Key **不是**服务端环境变量，只存在用户浏览器；所有服务端配置放 `.env`，不要提交。
+环境变量见 `.env.example`：`PORT`、`HOST`、`DATABASE_PATH`、`APP_ORIGIN`、`ALLOW_REGISTRATION`、`INVITE_CODE`、`DEFAULT_TIMEZONE`、`CHROMIUM_PATH`、`WORD_BOOK_MANIFEST_URL`、`WORD_BOOK_RAW_BASE`、`WORD_BOOK_MANIFEST_TTL_MS`、`WORD_BOOK_DOWNLOAD_TIMEOUT_MS` 等。其中注册/邀请码/默认时区是站点设置首次初始化时的默认值，运行时由管理后台「网站设置」管理。普通用户的本地 AI 配置/API Key 只存在其浏览器；管理员可在 `/admin/ai` 配置一份站点默认 AI（保存在服务端 `ai_default_settings` 表，Key 只写不读、绝不下发），未配置完整本地 AI 的用户可通过本站服务端代理识图。所有服务端配置放 `.env`，不要提交。
 
 ## Cloudflare Workers 部署（生产 / 预发）
 
@@ -125,9 +133,12 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 - 首次启用：本地旧 API 注册一个普通账号后执行 `pnpm admin:promote <用户名>`，再打开 `/admin/login`；生产 Worker 由数据迁移保留 `KingDove` 的 Admin 角色，之后可在管理后台继续创建管理员/普通账号、提升/降级角色，不再依赖本机命令。
 - 账号管理（`/admin/users`）：用户列表/搜索/分页/学习概览（已背、已认识、在学、学习会话数、自建词库数、活跃会话）；创建账号、编辑用户名/时区/角色、重置密码、启用/禁用、强制下线、删除账号。保护：不能删除、禁用、降级或强制下线当前登录的自己；至少保留一个启用状态的管理员；禁用与删除会撤销该用户的全部会话。
 - 网站设置（`/admin/settings`）：站点名称/副标题、全站公告、开放注册、邀请码、维护模式、新用户默认主题、默认时区、自建词库功能开关、AI 识图功能开关。
+  - 关闭 AI 识图后前端隐藏入口且服务端默认代理返回 `FEATURE_DISABLED`；已有浏览器本地配置的直连路径不受服务端开关控制。
   - 维护模式开启后：普通用户与未登录访客的 API 请求返回 `503 MAINTENANCE_MODE`，前端显示维护页；管理员仍可登录后台和主站。关闭后恢复正常。
   - 关闭注册时已有账号仍可登录；邀请码非空时新注册必须填写。新用户按默认主题/时区初始化。
-  - 关闭自建词库后其管理 API 返回 `403 FEATURE_DISABLED`，前端隐藏入口；关闭 AI 识图后前端隐藏/禁用识图入口（AI Key 本来就只保存在浏览器）。
+  - 关闭自建词库后其管理 API 返回 `403 FEATURE_DISABLED`，前端隐藏入口；关闭 AI 识图后前端隐藏/禁用识图入口，管理员默认代理同步禁用。
+- 默认 AI 配置（`/admin/ai`）：配置站点级默认 AI 提供商、Base URL、模型、API Key 与启用开关。Key 只写不读，管理端/普通接口均不返回明文或掩码；默认配置仅由服务端用于固定用途的图片识词代理 `POST /api/ai/extract`。修改提供商或 Base URL 会使旧 Key 失效；启用前必须配置完整。管理员可在「网站设置 → AI 识图」关闭总开关。
+- 学习进度管理（`/admin/users/:id/progress`，由账号管理页“进度管理”进入）：按词库/状态/关键词查看某个用户的学习记录与统计；从可访问词库的未跟踪词中批量添加为“已认识”；将词移出该用户进度并清除其抗遗忘排期（不删除词库词条、其他用户数据或已完成会话历史）。目标用户在词库有进行中的学习会话时，相关写操作返回 `409 ACTIVE_SESSION_EXISTS`。
 - API：`/api/admin/*`（除 `/api/admin/login` 外均要求 Admin 会话；普通账号 403 `ADMIN_REQUIRED`）、公开 `GET /api/site`（站点名/公告/注册开放/维护模式/功能开关，不泄露邀请码）。
 - 安全约定：Admin 登录与普通登录共用 HttpOnly session cookie，但独立登录接口只接受管理员；所有写操作带 CSRF 头；密码继续使用 scrypt 哈希；管理后台不提供查看密码。
 - 更细的接口、数据模型与验收见 [长期记忆/管理后台设计.md](长期记忆/管理后台设计.md)。
@@ -154,15 +165,17 @@ pnpm start         # API 启动；存在 apps/web/dist 时直接托管前端 →
 
 - 独立页面 `/wordbooks` 与 `/wordbooks/:id`：新建、重命名/简介、删除、设为当前；文本加词（`@easily/shared` 的 `parseWordInputText` 预览）、图片识词、导入 JSON/CSV/文本、导出 JSON/CSV、编辑/删除/批量删除、释义补全状态与重试。
 - 自建词库属于当前账号（`banks.kind='custom'` + `owner_user_id`），仅本人可见；复用现有筛词/识词/测试/复习/抗遗忘/PDF 流程。
-- 限制：每用户 50 个自建词库、单词库上限 20,000 词、单次添加/导入 2,000 词、导入内容 ≤2MB、原图 ≤25MB、单次识图最多提取 2,000 词（识图仍只在浏览器本地执行）。
+ - 限制：每用户 50 个自建词库、单词库上限 20,000 词、单次添加/导入 2,000 词、导入内容 ≤2MB、原图 ≤25MB、单次识图最多提取 2,000 词（本地完整 AI 配置由浏览器直连；管理员站点默认由服务端代理）。
 - 释义：复用现有词典适配器（爱词霸 → 百度 → 有道 → 本地词库）后台异步补全；用户提供的释义直接采用；补全失败可在管理页重试。
 - 删除词条/词库会级联删除学习进度与历史；存在进行中的学习/复习/抗遗忘会话时拒绝删除。
 
-### AI 识图（仅本地）
+### AI 识图（本地优先 / 站点默认代理）
 
 - 独立页面 `/wordbooks/ai`：选择提供商、填写 API Key、可选 Base URL、自动/手动拉取模型列表、选择或手填模型、保存/清除。
 - 支持：OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通义千问 / DashScope、智谱 GLM、自定义 OpenAI 兼容接口（可填 `http://localhost:...` 本机代理）。
-- **AI 配置、API Key、模型请求与图片都只在浏览器本地**：localStorage key 为 `ee.ai.config.v1`；模型列表请求与识图请求由浏览器直接发往提供商，不经过本项目后端，不写入服务端数据库/日志。
+- **本地配置优先**：用户自己的 AI 配置与 API Key 保存在浏览器 `localStorage`（key `ee.ai.config.v1`），不随账号同步、不上传服务端；本地 active provider 配置完整时，识图请求仍由浏览器直连提供商。
+- **管理员默认兜底**：本地配置不完整时，若管理员在 `/admin/ai` 启用并配置完整的站点默认 AI，前端只调用本站 `POST /api/ai/extract`，由服务端使用已保存 Key 调上游；普通用户只能读取 `{available, providerId, model}` 摘要，永远拿不到 Key 或管理员自定义 Base URL。本地与站点默认的优先级在请求前确定，失败不静默切换。
+- **服务端代理边界**：仅固定图片识词用途（`POST /api/ai/extract`），不接受用户指定 URL/模型/prompt；鉴权、`aiImageEnabled` 开关、MIME/大小（解码后 ≤1,250,000 字节，路由 2 MiB）与超时由服务端校验，错误统一脱敏，图片仅在单次请求内存中处理、不落盘不入库。
 - 图片在浏览器压缩为长边 ≤1600px 的 JPEG 后发送；识图结果先展示勾选列表（已在词库的词自动跳过），确认后只把选中的单词文本提交到自建词库。
 - 若提供商不允许浏览器跨域（CORS）：页面给出明确中文提示，可改用官方直连可用的提供商，或在自定义接口中填写本机代理 Base URL（One-API / Ollama 等）；不会回落到本项目服务端。
 - 完整实现约定与边界见 [长期记忆/词库与AI功能设计.md](长期记忆/词库与AI功能设计.md)。

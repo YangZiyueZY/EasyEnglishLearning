@@ -90,7 +90,7 @@ export function SettingsPage() {
               <div className="settings-panel__actions">
                 <Link to="/wordbooks/ai" className="btn btn--secondary"><Glyph name="image" size={16} /> AI 识图设置</Link>
               </div>
-              <p className="field__hint">AI 识图（拍照或上传图片识别单词）的提供商、模型与 API Key 只保存在当前浏览器，不会上传到本站服务器。</p>
+              <p className="field__hint">AI 识图支持两条路径：填写完整的本地 AI 配置时优先由浏览器直连提供商，本地 Key 只保存在当前浏览器；未配置本地完整配置时，可使用管理员在后台配置的站点默认 AI，由本站服务端代理调用，管理员 Key 不会下发到浏览器。</p>
             </>
           ) : (
             <p className="field__hint">AI 识图功能已被站点管理员关闭，相关入口暂时不可用。</p>
