@@ -62,7 +62,7 @@ ENV NODE_ENV=production \
     PDF_WARMUP=false \
     PDF_BROWSER_IDLE_MS=300000 \
     PDF_MAX_QUEUE=8 \
-    NODE_OPTIONS="--max-old-space-size=384"
+    NODE_OPTIONS="--max-old-space-size=384 --expose-gc"
 
 # Chromium + Noto CJK are required for server-side Chinese PDF rendering.
 # curl backs HEALTHCHECK and wordbook curl fallback; tini is PID 1.

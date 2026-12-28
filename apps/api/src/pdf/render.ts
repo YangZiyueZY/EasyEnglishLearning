@@ -506,7 +506,15 @@ function scheduleIdleTimer(): void {
       scheduleIdleTimer();
       return;
     }
-    void closePdfBrowser().catch(() => undefined);
+    void closePdfBrowser()
+      .then(() => {
+        // Reclaim temporary PDF HTML/Playwright buffers once the browser is fully idle-closed.
+        // Runs only at low-frequency idle reclamation and only when global.gc is exposed.
+        if (!config.isTest && typeof global.gc === 'function') {
+          try { global.gc(); } catch { /* ignore */ }
+        }
+      })
+      .catch(() => undefined);
   }, idleMs);
   if (typeof idleTimer.unref === 'function') idleTimer.unref();
 }

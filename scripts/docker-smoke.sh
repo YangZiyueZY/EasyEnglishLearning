@@ -178,11 +178,11 @@ NODE
 log "process list clean (tini + node only, no tsx/vite/esbuild/pnpm watch)"
 
 # 6. node_modules size <= 350MB and no devDependency packages in production store.
-nm_kb=$(docker exec "$CONTAINER_NAME" du -sk /app/apps/api/node_modules | awk '{print $1}')
-case "$nm_kb" in ''|*[!0-9]*) fail "could not read node_modules size" ;; esac
-nm_mb=$(( nm_kb / 1024 ))
-log "production node_modules size: ${nm_mb} MiB (${nm_kb} KiB)"
-[ "$nm_kb" -le $((350 * 1024)) ] || fail "node_modules exceeds 350 MiB: ${nm_mb} MiB"
+nm_bytes=$(docker exec "$CONTAINER_NAME" node -e "const fs=require('fs'),p=require('path');let s=0;(function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const f=p.join(d,e.name);if(e.isDirectory())walk(f);else if(e.isFile())s+=fs.statSync(f).size}})('/app/apps/api/node_modules');process.stdout.write(String(s))")
+case "$nm_bytes" in ''|*[!0-9]*) fail "could not read node_modules size" ;; esac
+nm_mb=$(( nm_bytes / 1048576 ))
+log "production node_modules size: ${nm_mb} MiB (${nm_bytes} bytes)"
+[ "$nm_bytes" -le $((350 * 1024 * 1024)) ] || fail "node_modules exceeds 350 MiB: ${nm_mb} MiB"
 
 in_container_node <<'NODE'
 const fs = require('node:fs');
