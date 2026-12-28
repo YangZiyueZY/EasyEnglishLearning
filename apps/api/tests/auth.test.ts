@@ -33,6 +33,8 @@ describe('health and auth', () => {
     expect(res.body.user).toEqual({ id: expect.any(Number), username: 'alice_1', timezone: 'Asia/Shanghai', role: 'user' });
     expect(res.body.settings).toEqual({
       currentBankId: first.bankId, audioSource: 'auto', explainSource: 'auto', accent: 'us', theme: 'light',
+      wordFontScale: 'standard', customFont: null,
+      accentPalette: 'valley', motionLevel: 'standard', contourEnabled: true,
     });
     expect(res.body.banks.map((b: { id: number }) => b.id)).toEqual([first.bankId, second.bankId]);
     expect(res.body.banks[0]).toEqual({
@@ -202,22 +204,55 @@ describe('settings', () => {
 
     const empty = await api.patch('/api/settings', {});
     expect(empty.status).toBe(200);
-    expect(empty.body.settings).toEqual({ currentBankId: bankA.bankId, audioSource: 'auto', explainSource: 'auto', accent: 'us', theme: 'light' });
+    expect(empty.body.settings).toEqual({
+      currentBankId: bankA.bankId, audioSource: 'auto', explainSource: 'auto', accent: 'us', theme: 'light',
+      wordFontScale: 'standard', customFont: null,
+      accentPalette: 'valley', motionLevel: 'standard', contourEnabled: true,
+    });
 
     const updated = await api.patch('/api/settings', {
       currentBankId: bankB.bankId, audioSource: 'youdao', explainSource: 'baidu', accent: 'uk', theme: 'dark',
+      wordFontScale: 'large', accentPalette: 'wuling', motionLevel: 'lively', contourEnabled: false,
     });
     expect(updated.status).toBe(200);
     expect(updated.body.settings).toEqual({
       currentBankId: bankB.bankId, audioSource: 'youdao', explainSource: 'baidu', accent: 'uk', theme: 'dark',
+      wordFontScale: 'large', customFont: null,
+      accentPalette: 'wuling', motionLevel: 'lively', contourEnabled: false,
     });
     const me = await api.get('/api/auth/me');
     expect(me.body.settings.theme).toBe('dark');
     expect(me.body.settings.currentBankId).toBe(bankB.bankId);
+    expect(me.body.settings.wordFontScale).toBe('large');
+    expect(me.body.settings.accentPalette).toBe('wuling');
+    expect(me.body.settings.motionLevel).toBe('lively');
+    expect(me.body.settings.contourEnabled).toBe(false);
 
     const withLxznjy = await api.patch('/api/settings', { audioSource: 'lxznjy' });
     expect(withLxznjy.status).toBe(200);
     expect(withLxznjy.body.settings.audioSource).toBe('lxznjy');
+    // Unrelated fields keep their values; appearance fields can be changed independently.
+    expect(withLxznjy.body.settings.accentPalette).toBe('wuling');
+    expect(withLxznjy.body.settings.motionLevel).toBe('lively');
+    expect(withLxznjy.body.settings.contourEnabled).toBe(false);
+    const appearance = await api.patch('/api/settings', {
+      accentPalette: 'foundation', motionLevel: 'off', contourEnabled: true,
+    });
+    expect(appearance.status).toBe(200);
+    expect(appearance.body.settings).toMatchObject({
+      accentPalette: 'foundation', motionLevel: 'off', contourEnabled: true, wordFontScale: 'large', audioSource: 'lxznjy',
+    });
+    const allPalettes = ['valley', 'wuling', 'ember', 'abyss', 'foundation'] as const;
+    for (const palette of allPalettes) {
+      const res = await api.patch('/api/settings', { accentPalette: palette });
+      expect(res.status).toBe(200);
+      expect(res.body.settings.accentPalette).toBe(palette);
+    }
+    for (const level of ['off', 'soft', 'standard', 'lively'] as const) {
+      const res = await api.patch('/api/settings', { motionLevel: level });
+      expect(res.status).toBe(200);
+      expect(res.body.settings.motionLevel).toBe(level);
+    }
 
     const cleared = await api.patch('/api/settings', { currentBankId: null });
     expect(cleared.status).toBe(200);
@@ -228,6 +263,11 @@ describe('settings', () => {
       { explainSource: 'local' },
       { accent: 'au' },
       { theme: 'sepia' },
+      { wordFontScale: 'huge' },
+      { accentPalette: 'neon' },
+      { motionLevel: 'extreme' },
+      { contourEnabled: 'yes' },
+      { contourEnabled: 1 },
       { unknownField: true },
       { currentBankId: '1' },
     ]) {

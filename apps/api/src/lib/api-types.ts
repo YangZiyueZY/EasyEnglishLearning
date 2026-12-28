@@ -1,6 +1,13 @@
 import type { Accent, AudioSourceChoice, SourceChoice } from '../providers/dictionary.ts';
-import type { BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, Theme, UserRole, WordApi } from './rows.ts';
-export type { Accent, AudioSourceChoice, BankApi, SessionKind, SessionPhase, SessionResult, SessionStatus, SessionWordSource, SourceChoice, Theme, UserRole, WordApi };
+import type {
+  AccentPalette, BankApi, FontFormat, MotionLevel, SessionKind, SessionPhase, SessionResult, SessionStatus,
+  SessionWordSource, TestStage, Theme, UserRole, WordApi, WordFontScale,
+} from './rows.ts';
+import type { DictionaryResult } from '../providers/dictionary.ts';
+export type {
+  Accent, AccentPalette, AudioSourceChoice, BankApi, FontFormat, MotionLevel, SessionKind, SessionPhase, SessionResult,
+  SessionStatus, SessionWordSource, SourceChoice, TestStage, Theme, UserRole, WordApi, WordFontScale,
+};
 
 export interface UserApi {
   id: number;
@@ -15,6 +22,18 @@ export interface SettingsApi {
   explainSource: SourceChoice;
   accent: Accent;
   theme: Theme;
+  wordFontScale: WordFontScale;
+  customFont: CustomFontInfo | null;
+  accentPalette: AccentPalette;
+  motionLevel: MotionLevel;
+  contourEnabled: boolean;
+}
+
+export interface CustomFontInfo {
+  fileName: string;
+  format: FontFormat;
+  sizeBytes: number;
+  updatedAt: string;
 }
 
 export interface BootstrapResponse {
@@ -43,6 +62,7 @@ export interface ScreeningItem extends WordApi {
 }
 
 export interface SessionWordApi extends WordApi {
+  marked: boolean;
   heard: boolean;
   answer: SessionResult | null;
   answeredAt: string | null;
@@ -50,6 +70,33 @@ export interface SessionWordApi extends WordApi {
   groupNo: number | null;
   position: number;
   weight: number | null;
+}
+
+export interface FinalReviewAnswer {
+  wordId: number;
+  result: SessionResult;
+  answeredAt: string;
+}
+
+export interface FinalReviewState {
+  round: number;
+  wordIds: number[];
+  answers: FinalReviewAnswer[];
+  initialWrongWordIds: number[];
+  stats: SessionWordStats;
+}
+
+export interface FinalReviewRoundSummary {
+  round: number;
+  total: number;
+  known: number;
+  forgotten: number;
+}
+
+export interface FinalReviewReport {
+  initialWrongCount: number;
+  rounds: FinalReviewRoundSummary[];
+  finalWrongCount: number;
 }
 
 export interface SessionReport {
@@ -62,6 +109,7 @@ export interface SessionReport {
   sessionTotal: number | null;
   sessionKnown: number | null;
   remainingDue: number | null;
+  finalReview: FinalReviewReport | null;
   completedAt: string;
 }
 
@@ -80,6 +128,7 @@ export interface SessionSnapshot {
   phase: SessionPhase;
   status: SessionStatus;
   localDate: string;
+  testStage: TestStage;
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -87,6 +136,7 @@ export interface SessionSnapshot {
   words: SessionWordApi[];
   groups: Array<{ groupNo: number; wordIds: number[] }>;
   stats: SessionWordStats | null;
+  finalReview: FinalReviewState | null;
   report: SessionReport | null;
 }
 
@@ -178,7 +228,63 @@ export interface ScreenResponse {
 
 export interface UndoResponse {
   undoneStep: ScreeningStep;
+  restoredDecision: 'known' | 'unknown' | null;
   stats: ScreeningStats;
+}
+
+export interface MarkWordResponse {
+  wordId: number;
+  marked: boolean;
+}
+
+export interface MarkedWordsResponse {
+  bankId: number;
+  count: number;
+  words: WordApi[];
+}
+
+export type AiStudySource = 'local' | 'site';
+
+export interface AiStudyQuestion {
+  question: string;
+  options: string[];
+  answerIndex: number;
+  explanation: string;
+}
+
+export interface AiStudyContent {
+  passage: string;
+  questions: AiStudyQuestion[];
+}
+
+export interface AiStudySaved {
+  content: AiStudyContent;
+  wordIds: number[];
+  source: AiStudySource;
+  providerId: string | null;
+  model: string | null;
+  generatedAt: string;
+}
+
+export interface AiStudySnapshot {
+  bankId: number;
+  bankTitle: string;
+  date: string;
+  words: WordApi[];
+  saved: AiStudySaved | null;
+}
+
+export interface QuickLookupMark {
+  wordId: number;
+  bankId: number;
+  marked: boolean;
+}
+
+export interface QuickLookupResult extends DictionaryResult {
+  queriedWord: string;
+  matchedWord: string;
+  lemmaFallback: boolean;
+  mark: QuickLookupMark | null;
 }
 
 export interface CreateSessionResponse {
@@ -188,6 +294,11 @@ export interface CreateSessionResponse {
 
 export interface DailyReportResponse {
   report: SessionReport;
+}
+
+export interface CompleteSessionResponse {
+  report: SessionReport | null;
+  snapshot: SessionSnapshot;
 }
 
 export interface ManifestInfo {

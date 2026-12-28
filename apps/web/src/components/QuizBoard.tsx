@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { SessionWord } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { playWordAudio, PlaybackCancelledError } from '../lib/audio';
@@ -8,11 +8,14 @@ import { useToast } from './Toast';
 import { Glyph } from './Glyph';
 import { ProgressBar } from './ProgressBar';
 
-export function QuizBoard({ words, stats, onAnswer, onComplete, completeLabel, hints, sourceTags = true }: {
+export function QuizBoard({ words, stats, onAnswer, onComplete, onMark, onMarkChange, completeLabel, hints, sourceTags = true }: {
   words: SessionWord[];
   stats: { total: number; answered: number; known: number; forgotten: number };
   onAnswer: (wordId: number, result: 'known' | 'forgot') => Promise<void>;
   onComplete: () => Promise<void>;
+  onMark?: (wordId: number, marked: boolean) => Promise<void>;
+  /** Called after a star toggle inside the dictionary dialog; update local snapshot state only (no second API call). */
+  onMarkChange?: (wordId: number, marked: boolean) => void;
   completeLabel: string;
   hints?: string;
   sourceTags?: boolean;
@@ -22,17 +25,36 @@ export function QuizBoard({ words, stats, onAnswer, onComplete, completeLabel, h
   const [played, setPlayed] = useState<Set<number>>(new Set());
   const [revealed, setRevealed] = useState<Set<number>>(new Set());
   const [busyWord, setBusyWord] = useState<number | null>(null);
+  // 每张卡的星标单独记录保存中状态，避免一张卡保存时锁住全部星标。
+  const [markBusy, setMarkBusy] = useState<Set<number>>(() => new Set());
+  const markBusyRef = useRef<Set<number>>(new Set());
   const [dictWord, setDictWord] = useState<SessionWord | null>(null);
   const [completing, setCompleting] = useState(false);
 
   const remaining = stats.total - stats.answered;
   const allAnswered = remaining <= 0 && stats.total > 0;
   const audioSettings = { audioSource: settings?.audioSource ?? 'auto', accent: settings?.accent ?? 'us' } as const;
+  // A new quiz round (e.g. the next final-review round, or the first test turning into
+  // final review) restarts every local playback/expansion state. Same words keep state.
+  const wordsSignature = words.map((word) => word.id).join(',');
+
+  useEffect(() => {
+    setPlayed(new Set());
+    setRevealed(new Set());
+    setBusyWord(null);
+    setDictWord(null);
+  }, [wordsSignature]);
+
+  /** Only one card may be open at a time: playing or revealing a card closes the previous one. */
+  function closeOtherCards(wordId: number, keepRevealed: boolean) {
+    setPlayed(new Set([wordId]));
+    setRevealed(keepRevealed ? new Set([wordId]) : new Set());
+  }
 
   async function handlePlay(word: SessionWord): Promise<boolean> {
     try {
       await playWordAudio(word.headword, audioSettings);
-      setPlayed((prev) => new Set(prev).add(word.id));
+      closeOtherCards(word.id, false);
       return true;
     } catch (e) {
       if (e instanceof PlaybackCancelledError) return false;
@@ -49,6 +71,21 @@ export function QuizBoard({ words, stats, onAnswer, onComplete, completeLabel, h
     } catch (e) {
       toast(e instanceof Error ? e.message : '保存作答失败，请重试', 'warn');
     } finally { setBusyWord(null); }
+  }
+
+  async function handleMark(wordId: number, marked: boolean) {
+    if (!onMark || markBusyRef.current.has(wordId)) return;
+    markBusyRef.current.add(wordId);
+    setMarkBusy(new Set(markBusyRef.current));
+    try {
+      await onMark(wordId, marked);
+      toast(marked ? '已标为重点' : '已取消重点', 'ok');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '保存重点标记失败，请重试', 'warn');
+    } finally {
+      markBusyRef.current.delete(wordId);
+      setMarkBusy(new Set(markBusyRef.current));
+    }
   }
 
   async function handleComplete() {
@@ -77,8 +114,8 @@ export function QuizBoard({ words, stats, onAnswer, onComplete, completeLabel, h
             revealed={revealed.has(word.id)}
             answer={word.answer}
             onPlay={() => handlePlay(word)}
-            onReveal={() => setRevealed((prev) => new Set(prev).add(word.id))}
-            onHide={() => setRevealed((prev) => { const next = new Set(prev); next.delete(word.id); return next; })}
+            onReveal={() => closeOtherCards(word.id, true)}
+            onHide={() => setRevealed((prev) => { if (!prev.has(word.id)) return prev; const next = new Set(prev); next.delete(word.id); return next; })}
             onDictionary={() => setDictWord(word)}
             onAnswer={(v) => { if (v === 'known' || v === 'forgot') void handleAnswer(word.id, v); }}
             showAnswers
@@ -88,6 +125,10 @@ export function QuizBoard({ words, stats, onAnswer, onComplete, completeLabel, h
             negativeLabel="忘了"
             negativeValue="forgot"
             tag={sourceTags ? (word.source === 'today' ? '今日必学' : word.source === 'weighted' ? '旧词复习' : word.source === 'due' ? '到期词' : undefined) : undefined}
+            showMark={!!onMark}
+            marked={word.marked}
+            markBusy={markBusy.has(word.id)}
+            onMark={onMark ? () => void handleMark(word.id, !word.marked) : undefined}
           />
         ))}
       </div>
@@ -107,7 +148,7 @@ export function QuizBoard({ words, stats, onAnswer, onComplete, completeLabel, h
         </div>
       </div>
 
-      <WordDetailDialog word={dictWord} open={!!dictWord} onClose={() => setDictWord(null)} />
+      <WordDetailDialog word={dictWord} open={!!dictWord} onClose={() => setDictWord(null)} onMarkChange={onMarkChange} />
     </>
   );
 }

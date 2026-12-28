@@ -375,9 +375,9 @@ export function AiSettingsPage() {
     <div className="page ai-settings-page">
       <header className="page-heading">
         <div>
-          <div className="eyebrow">// WORD LIBRARY / AI</div>
-          <h1 className="page-heading__title">AI 识图设置</h1>
-          <p className="page-heading__desc">这里保存你自己的本地 AI 配置，完整时优先使用并由浏览器直接请求提供商；如果本地配置不完整，图片识词可使用管理员配置的站点默认 AI（由本站服务端代理，Key 不会下发到浏览器）。</p>
+          <div className="eyebrow">// WORD LIBRARY / AI SETTINGS</div>
+          <h1 className="page-heading__title">AI 设置</h1>
+          <p className="page-heading__desc">这里保存你自己的本地 AI 配置，同一份配置同时用于 AI 识图与 AI 助学：完整时优先使用并由浏览器直接请求提供商；如果本地配置不完整或调用失败，两项功能都可使用管理员配置的站点默认 AI 兜底（由本站服务端代理，Key 不会下发到浏览器）。</p>
         </div>
         <div className="page-heading__actions">
           <Link to="/wordbooks" className="btn btn--ghost btn--sm">
@@ -390,7 +390,7 @@ export function AiSettingsPage() {
         <div className="callout callout--warn admin-feature-notice" role="status">
           <div>
             <div className="eyebrow">// FEATURE DISABLED</div>
-            <p>站点管理员已在后台关闭 AI 识图功能。你仍可查看、修改或清除保存在此浏览器的 AI 配置，但“图片识词”入口在主站中不可用；重新开启后即可继续使用。</p>
+            <p>站点管理员已在后台关闭 AI 识图功能。你仍可查看、修改或清除保存在此浏览器的 AI 配置，AI 助学仍会使用这份本地配置；“图片识词”入口在主站中不可用，重新开启后即可继续使用。</p>
           </div>
         </div>
       )}
@@ -401,11 +401,11 @@ export function AiSettingsPage() {
             <div className="eyebrow">// SITE DEFAULT AI</div>
             {siteDefaults.available && siteDefaults.providerId && siteDefaults.model ? (
               <>
-                <p><strong>管理员已启用站点默认 AI：{getProviderDef(siteDefaults.providerId).name} · {siteDefaults.model}</strong>。本地配置完整时优先使用本地直连；本地配置不完整时，图片识词会自动经本站服务端代理使用该默认配置，API Key 永不下发。</p>
+                <p><strong>管理员已启用站点默认 AI：{getProviderDef(siteDefaults.providerId).name} · {siteDefaults.model}</strong>。本地配置完整时优先使用本地直连；本地配置不完整或调用失败时，AI 识图与 AI 助学会自动经本站服务端代理使用该默认配置，API Key 永不下发。</p>
                 <p className="field__hint">下方保存你自己的完整本地配置即可覆盖站点默认；清除本地配置后会回退到管理员默认。</p>
               </>
             ) : (
-              <p><strong>管理员默认 AI 当前不可用。</strong>图片识词需要使用下方完整的本地配置；如果尚未配置，可填写并保存本地 AI 配置。</p>
+              <p><strong>管理员默认 AI 当前不可用。</strong>AI 识图与 AI 助学都需要使用下方完整的本地配置；如果尚未配置，可填写并保存本地 AI 配置。</p>
             )}
           </div>
         </div>
@@ -686,7 +686,7 @@ export function AiSettingsPage() {
               <div className="ai-confirm" role="alertdialog" aria-label="确认清除本地 AI 配置">
                 <div className="eyebrow">// CONFIRM CLEAR</div>
                 <p>
-                  将删除此浏览器中保存的所有本地 AI 配置与 API Key（键名 <code>{AI_CONFIG_STORAGE_KEY}</code>），且不可恢复。清除后，如果管理员已启用站点默认 AI，图片识词会改用管理员默认（经本站服务端代理）；否则需要重新填写本地配置。
+                  将删除此浏览器中保存的所有本地 AI 配置与 API Key（键名 <code>{AI_CONFIG_STORAGE_KEY}</code>），且不可恢复。清除后，如果管理员已启用站点默认 AI，AI 识图与 AI 助学都会改用管理员默认（经本站服务端代理）；否则需要重新填写本地配置。
                 </p>
                 <div className="ai-confirm__actions">
                   <button type="button" className="btn btn--primary btn--sm" onClick={handleClear}>确认清除</button>
@@ -703,10 +703,10 @@ export function AiSettingsPage() {
               <div className="eyebrow">// LOCAL FIRST</div>
               <h2 id="ai-local-title" className="panel__title">本地配置优先</h2>
               <p>
-                你的 API Key 与 AI 配置写入浏览器 <code>localStorage</code>（键名 <code>{AI_CONFIG_STORAGE_KEY}</code>），不会发送到易学英语服务端，也不会随账号同步。本地配置完整时，浏览器会把图片直接发给所选提供商的接口，图片不保存、不上传本项目服务器。
+                你的 API Key 与 AI 配置写入浏览器 <code>localStorage</code>（键名 <code>{AI_CONFIG_STORAGE_KEY}</code>），不会发送到易学英语服务端，也不会随账号同步。同一份配置同时用于 AI 识图与 AI 助学：本地配置完整时，浏览器会把图片与助学生成请求直接发给所选提供商的接口；图片不保存、不上传本项目服务器。
               </p>
               <p>
-                本地配置不完整时，识图可改用管理员默认 AI：图片会经本站服务器转发给管理员配置的提供商并由管理员 Key 调用；站点不保存图片。管理员默认 Key 永远不会发送到你的浏览器。
+                本地配置不完整或调用失败时，识图与 AI 助学可改用管理员默认 AI（兜底）：请求会经本站服务器转发给管理员配置的提供商并由管理员 Key 调用；站点不保存图片。管理员默认 Key 永远不会发送到你的浏览器。
               </p>
               <p className="ai-local__warn">
                 清除浏览器数据、更换设备或使用隐私模式后需要重新填写；共用设备上请注意保管 Key，使用完可点击“清除本地配置”。
@@ -735,7 +735,7 @@ export function AiSettingsPage() {
             </dl>
             {savedRuntime.ready ? (
               <div className="ai-ready" role="status">
-                <Glyph name="check" size={15} /> 已就绪，图片识词可直接使用。
+                <Glyph name="check" size={15} /> 已就绪，AI 识图与 AI 助学可直接使用。
               </div>
             ) : (
               <div className="ai-alert" role="status">
@@ -743,7 +743,7 @@ export function AiSettingsPage() {
                 <ul className="ai-problem-list">
                   {savedRuntime.problems.map((problem) => <li key={problem}>{problem}</li>)}
                 </ul>
-                <p className="ai-alert__hint">左侧修改后请点击“保存配置”才会生效；图片识词只读取已保存的配置。</p>
+                <p className="ai-alert__hint">左侧修改后请点击“保存配置”才会生效；AI 识图与 AI 助学只读取已保存的配置。</p>
               </div>
             )}
           </section>

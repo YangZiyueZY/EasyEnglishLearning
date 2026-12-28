@@ -1,0 +1,112 @@
+/* Settings and print: word font scale, account font, two-column A4 preview. */
+
+/* ---------- Word font scale (AuthContext sets data-word-font) ---------- */
+:root { --word-scale: 1; }
+:root[data-word-font='standard'] { --word-scale: 1; }
+:root[data-word-font='large'] { --word-scale: 1.12; }
+:root[data-word-font='xlarge'] { --word-scale: 1.25; }
+:root[data-word-font='xxlarge'] { --word-scale: 1.4; }
+
+/* Account font: --font-word is only set while a downloaded face is active; fallbacks keep the current stack. */
+.word-card__word { font-family: var(--font-word, var(--font-ui)); font-size: calc(clamp(24px, 2.1vw, 33px) * var(--word-scale)); }
+.recognize-grid .word-card__word { font-size: calc(clamp(24px, 2vw, 32px) * var(--word-scale)); }
+.answer-grid .word-card__word, .screen-list .word-card__word { font-size: calc(clamp(21px, 1.85vw, 28px) * var(--word-scale)); }
+/* Long-word size tiers from learning.css; same selectors so the scale still applies. */
+.word-card .word-card__word.word-card__word--long { font-size: calc(clamp(20px, 1.9vw, 29px) * var(--word-scale)); }
+.word-card .word-card__word.word-card__word--xlong { font-size: calc(clamp(17px, 1.6vw, 25px) * var(--word-scale)); }
+.word-card__phonetic { font-family: var(--font-word, var(--font-ipa)); font-size: calc(12px * var(--word-scale)); }
+.word-card__zh { font-family: var(--font-word, var(--font-text)); font-size: calc(13.5px * var(--word-scale)); }
+.word-card__pos { font-family: var(--font-word, var(--font-ui)); font-size: calc(10.5px * var(--word-scale)); }
+
+/* Dictionary / quick lookup / dictionaries modal text (quick lookup consumes the same vars in lookup.css). */
+.dict__phonetics { font-family: var(--font-word, var(--font-ipa)); font-size: calc(14px * var(--word-scale)); }
+.dict__zh { font-family: var(--font-word, var(--font-text)); font-size: calc(14.5px * var(--word-scale)); }
+.dict__en { font-family: var(--font-word, var(--font-text)); font-size: calc(12.5px * var(--word-scale)); }
+.dict__example-en { font-family: var(--font-word, var(--font-ui)); font-size: calc(13.5px * var(--word-scale)); }
+.dict__example-zh { font-family: var(--font-word, var(--font-text)); font-size: calc(12px * var(--word-scale)); }
+.dict__pos { font-size: calc(11px * var(--word-scale)); }
+.modal:has(.dict) .modal__title { font-family: var(--font-word, var(--font-ui)); font-size: calc(clamp(26px, 4vw, 36px) * var(--word-scale)); }
+/* Quick-lookup popover: word/meaning already consume the vars in lookup.css; extend to IPA. */
+.lookup-quick__phonetics { font-family: var(--font-word, var(--font-ipa)); }
+
+@media (max-width: 760px) {
+  .word-card__word { font-size: calc(27px * var(--word-scale)); }
+  .recognize-grid .word-card__word { font-size: calc(27px * var(--word-scale)); }
+  .answer-grid .word-card__word, .screen-list .word-card__word { font-size: calc(25px * var(--word-scale)); }
+}
+@media (max-width: 520px) {
+  .word-card__zh { font-size: calc(13px * var(--word-scale)); }
+}
+@media (max-width: 390px) {
+  .word-card__word,
+  .screen-list .word-card__word,
+  .answer-grid .word-card__word { font-size: calc(24px * var(--word-scale)); }
+}
+
+/* ---------- Settings: account font ---------- */
+.settings-palette { display: grid; grid-template-columns: repeat(auto-fit, minmax(84px, 1fr)); gap: 8px; }
+.settings-palette__swatch { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; min-width: 0; padding: 7px 8px 8px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); text-align: left; cursor: pointer; clip-path: polygon(0 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%); transition: border-color 140ms var(--mech), background-color 140ms var(--mech); }
+.settings-palette__swatch:hover { border-color: var(--ink-2); }
+.settings-palette__swatch:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+.settings-palette__swatch.is-active { border-color: var(--ink); background: var(--chip); }
+.settings-palette__chip { display: block; width: 100%; height: 12px; border: 1px solid var(--ink); }
+.settings-palette__name { font-family: var(--font-ui); font-size: 12.5px; font-weight: 700; line-height: 1.3; white-space: nowrap; }
+.settings-palette__en { font-family: var(--font-ui); font-size: 8px; font-weight: 600; letter-spacing: 0.1em; line-height: 1.2; color: var(--ink-2); }
+.settings-palette__active { position: absolute; top: 4px; right: 4px; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; background: var(--ink); color: var(--panel); }
+.settings-toggle { align-items: flex-start; min-height: 0; padding: 2px 0; font-weight: 500; }
+.settings-toggle input { flex: 0 0 auto; margin-top: 2px; }
+.settings-toggle__text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings-toggle__label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; font-family: var(--font-ui); font-size: 13px; font-weight: 600; line-height: 1.4; }
+.settings-toggle__label em { font-style: normal; font-size: 10px; font-weight: 600; letter-spacing: 0.11em; text-transform: uppercase; color: var(--ink-2); }
+.settings-toggle__note { color: var(--ink-2); font-size: 12px; line-height: 1.5; }
+
+.settings-font { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--rule); max-width: 720px; }
+.settings-font__head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.settings-font__title { font-family: var(--font-ui); font-size: 18px; font-weight: 800; line-height: 1.25; letter-spacing: -0.01em; margin-top: 2px; }
+.settings-font__meta { margin: 0; }
+.settings-font__actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.settings-font__delete { color: var(--danger); }
+.settings-font__delete:hover:not(:disabled) { background: var(--chip); color: var(--danger); }
+.settings-font__consent { align-items: flex-start; min-height: 0; font-size: 12.5px; font-weight: 500; line-height: 1.55; color: var(--ink-2); }
+.settings-font__consent input { flex: 0 0 auto; margin-top: 2px; }
+.settings-font__pending { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--ink); border-left: 6px solid var(--signal); background: var(--paper); }
+.settings-font__pending-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.settings-font__pending-name { font-family: var(--font-ui); font-size: 13px; font-weight: 700; overflow-wrap: anywhere; }
+.settings-font__loading { color: var(--ink-2); }
+.settings-panel .settings-font__error { margin-top: 0; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.settings-panel .settings-font__field-error { margin: 0; }
+
+/* ---------- Settings: word style preview (same vars as the live cards) ---------- */
+.settings-word-preview { display: flex; flex-direction: column; gap: 4px; margin-top: 18px; padding: 14px 16px 13px; max-width: 760px; border: 1px solid var(--rule); border-left: 4px solid var(--ink); background: var(--paper); }
+.settings-word-preview__word { font-family: var(--font-word, var(--font-ui)); font-size: calc(30px * var(--word-scale)); font-weight: 800; line-height: 1.1; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.settings-word-preview__phonetic { font-family: var(--font-word, var(--font-ipa)); font-size: calc(12.5px * var(--word-scale)); line-height: 1.3; color: var(--ink-2); overflow-wrap: anywhere; }
+.settings-word-preview__zh { font-family: var(--font-word, var(--font-text)); font-size: calc(14px * var(--word-scale)); line-height: 1.55; overflow-wrap: anywhere; }
+.settings-word-preview__note { margin-top: 4px; color: var(--ink-2); font-size: 11.5px; line-height: 1.5; }
+
+/* ---------- Print preview: 2 groups per row x 8 rows = 16 groups / 80 words ----------
+   Geometry, typography and cell padding mirror apps/api/src/pdf/render.ts so the
+   A4 preview matches the exported PDF (page padding 8/10/6mm, 31.9mm rows, 1.2mm gaps). */
+.print-sheet { padding: 8mm 10mm 6mm 10mm; }
+.print-sheet__head { align-items: flex-end; gap: 4mm; padding-bottom: 1.6mm; margin-bottom: 1.2mm; border-bottom-width: 0.5pt; }
+.print-sheet__eyebrow { font-size: 6.2pt; letter-spacing: 0.16em; margin-bottom: 0.9mm; }
+.print-sheet__head h2 { font-size: 10.5pt; font-weight: 700; letter-spacing: -0.01em; }
+.print-sheet__meta { flex-direction: row; flex-wrap: wrap; align-items: baseline; justify-content: flex-end; gap: 0 3mm; font-size: 8.6pt; line-height: 1.2; }
+.print-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 31.9mm; gap: 1.2mm 2.4mm; padding: 1.6mm 0 1.2mm 0; }
+.print-row { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+.print-row__en { padding: 0 1.8mm; column-gap: 0.8mm; }
+.print-headword { font-size: 9.5pt; font-weight: 600; line-height: 1.06; letter-spacing: 0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
+.print-ipa { font-size: 6.3pt; line-height: 1.05; }
+.print-row__zh { font-size: 7.8pt; line-height: 1.12; padding: 0 1.8mm; }
+.print-sheet__foot { margin-top: 0; padding-top: 1.2mm; border-top-width: 0.5pt; font-size: 6.6pt; }
+
+/* Accent choice beside the IPA checkbox: disabled while IPA is hidden, value kept. */
+.print-accent { min-width: 0; gap: 6px; }
+.print-accent__options { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 14px; min-height: 44px; }
+.print-accent__option { display: inline-flex; align-items: center; gap: 8px; min-height: 32px; font-family: var(--font-ui); font-size: 13px; font-weight: 600; line-height: 1.4; cursor: pointer; }
+.print-accent__option em { font-style: normal; font-size: 10px; font-weight: 600; letter-spacing: 0.11em; color: var(--ink-2); }
+.print-accent__option:has(input:disabled) { cursor: not-allowed; color: var(--ink-2); }
+.print-accent__option:has(input:disabled) em { opacity: 0.6; }
+@media print {
+  /* Keep the browser-print fallback on the same A4 page box as the backend PDF. */
+  .print-sheet { padding: 8mm 10mm 6mm 10mm !important; }
+}

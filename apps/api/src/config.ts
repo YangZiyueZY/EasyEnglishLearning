@@ -28,6 +28,8 @@ export const config = {
   webDistDir: path.join(ROOT_DIR, 'apps/web/dist'),
   sourceBooksDir: path.join(ROOT_DIR, 'data/source-books'),
   audioCacheDir: path.join(ROOT_DIR, 'data/cache/audio'),
+  /** Per-account custom word fonts (uploaded via /api/settings/font). Lives under data/ so the Docker data volume persists it. */
+  fontsDir: resolveFromRoot(env('FONTS_DIR', 'data/fonts')),
   wordbookManifestUrl: env(
     'WORD_BOOK_MANIFEST_URL',
     'https://raw.githubusercontent.com/YangZiyueZY/EasyEnglishLearning/main/data/source-books/manifest.json',

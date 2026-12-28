@@ -10,6 +10,7 @@ import {
 } from '../auth/session.ts';
 import { hashPassword, verifyPassword } from '../auth/password.ts';
 import { ensureSettings, mapUser } from '../services/users.ts';
+import { deleteUserFont } from '../services/fonts.ts';
 import {
   ensureSiteSettings, getPublicSite, isValidTimezone, updateSiteSettings, type SiteSettingsPatch,
 } from '../services/site.ts';
@@ -392,6 +393,8 @@ export function registerAdminRoutes(app: FastifyInstance, ctx: AppContext): void
     if (target.role === 'admin' && target.disabled_at === null && countOtherEnabledAdmins(ctx.db, id) === 0) {
       throw appError(409, 'LAST_ADMIN_REQUIRED');
     }
+    // Cascade removes user_fonts, but the file on disk needs explicit cleanup first.
+    deleteUserFont(ctx.db, id);
     ctx.db.prepare('DELETE FROM users WHERE id = ?').run(id);
     return { ok: true };
   });

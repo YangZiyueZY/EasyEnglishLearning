@@ -18,18 +18,47 @@ export function ReviewSessionPage() {
   const onAnswer = useCallback(async (wordId: number, result: 'known' | 'forgot') => {
     if (!snapshot) return;
     const res = await api.answer(snapshot.id, wordId, result);
-    setSnapshot({
-      ...snapshot,
-      words: snapshot.words.map((w) => w.id === res.item.wordId ? { ...w, answer: res.item.result, answeredAt: res.item.answeredAt } : w),
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === res.item.wordId ? { ...w, answer: res.item.result, answeredAt: res.item.answeredAt } : w),
       stats: res.stats,
-    });
+    } : prev);
   }, [snapshot, setSnapshot]);
+
+  const onMark = useCallback(async (wordId: number, marked: boolean) => {
+    if (!snapshot) return;
+    // 乐观更新：先改本地 marked，再请求服务端；失败时回滚到原状态。
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+    try {
+      const res = await api.markWord(wordId, marked);
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === res.wordId ? { ...w, marked: res.marked } : w),
+      } : prev);
+    } catch (e) {
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === wordId && w.marked === marked ? { ...w, marked: !marked } : w),
+      } : prev);
+      throw e;
+    }
+  }, [snapshot, setSnapshot]);
+
+  const onMarkChange = useCallback((wordId: number, marked: boolean) => {
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+  }, [setSnapshot]);
 
   const onComplete = useCallback(async () => {
     if (!snapshot) return;
     try {
       const res = await api.complete(snapshot.id);
-      setSnapshot({ ...snapshot, phase: 'completed', status: 'completed', report: res.report });
+      setSnapshot({ ...res.snapshot, report: res.report ?? res.snapshot.report });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'NOT_ALL_ANSWERED') await refresh();
       throw e;
@@ -89,15 +118,17 @@ export function ReviewSessionPage() {
           <div className="eyebrow">// TODAY + EARLIER WORDS</div>
           <h2>先过今天学过的，再抽一些更早的词</h2>
         </div>
-        <p>本轮包含今天首次听音的全部词，并从更早的正在学习词里按学习时间加权抽取。全部答完后点击「完成复习」；忘记的词进入复习报告，不重学、不重测。</p>
+        <p>本轮包含今天首次听音的全部词，并从更早的正在学习词里按学习时间加权抽取。全部答完后点击「完成复习」；勾「会」或「忘了」在完成前可以随时改选。忘记的词进入复习报告，不重学、不重测。</p>
       </div>
       <QuizBoard
         words={snapshot.words}
         stats={stats}
         onAnswer={onAnswer}
         onComplete={onComplete}
+        onMark={onMark}
+        onMarkChange={onMarkChange}
         completeLabel="完成复习"
-        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；勾「会」或「忘了」，首次提交后不可修改。"
+        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；勾「会」或「忘了」，完成复习前可以随时改选。"
       />
     </div>
   );

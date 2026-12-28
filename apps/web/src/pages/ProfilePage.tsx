@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../api/client';
-import type { CalendarData, HomeData } from '../api/types';
+import type { CalendarData, HomeData, Word } from '../api/types';
 import { Glyph } from '../components/Glyph';
+import { useToast } from '../components/Toast';
 import { dateLabel, monthBounds, monthLabel, pad2, shiftMonth, todayParts, type MonthInfo } from '../lib/dates';
 
 const STATE_LABEL: Record<string, string> = { none: '无任务', planned: '计划', today: '今日待复习', done: '已完成', overdue: '逾期', makeup: '补做完成' };
 
 export function ProfilePage() {
-  const { settings, banks, user } = useAuth();
+  const { settings, banks, user, logout } = useAuth();
   const navigate = useNavigate();
+  const toast = useToast();
   const bankId = settings?.currentBankId ?? banks[0]?.id ?? null;
   const [home, setHome] = useState<HomeData | null>(null);
   const [homeLoading, setHomeLoading] = useState(true);
@@ -20,6 +22,12 @@ export function ProfilePage() {
   const [calendar, setCalendar] = useState<CalendarData | null>(null);
   const [calLoading, setCalLoading] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [markedWords, setMarkedWords] = useState<Word[]>([]);
+  const [markedLoading, setMarkedLoading] = useState(true);
+  const [markedError, setMarkedError] = useState<string | null>(null);
+  const [markedTick, setMarkedTick] = useState(0);
+  const [cancelling, setCancelling] = useState<Set<number>>(() => new Set());
+  const cancellingRef = useRef<Set<number>>(new Set());
 
   useEffect(() => {
     if (bankId === null) { setHome(null); setHomeLoading(false); return; }
@@ -49,6 +57,18 @@ export function ProfilePage() {
     return () => { cancelled = true; };
   }, [bankId, month]);
 
+  // 重点单词跟随当前词库加载；切换词库时清空旧列表。
+  useEffect(() => {
+    if (bankId === null) { setMarkedWords([]); setMarkedError(null); setMarkedLoading(false); return; }
+    let cancelled = false;
+    setMarkedWords([]); setMarkedError(null); setMarkedLoading(true);
+    api.getMarkedWords(bankId)
+      .then((data) => { if (!cancelled) setMarkedWords(data.words); })
+      .catch((e) => { if (!cancelled) setMarkedError(e instanceof Error ? e.message : '加载重点单词失败'); })
+      .finally(() => { if (!cancelled) setMarkedLoading(false); });
+    return () => { cancelled = true; };
+  }, [bankId, markedTick]);
+
   const dayByDate = useMemo(() => new Map((calendar?.days ?? []).map((d) => [d.date, d])), [calendar]);
   const selectedDay = selected ? dayByDate.get(selected) ?? null : null;
 
@@ -56,6 +76,22 @@ export function ProfilePage() {
     if (!month) return;
     setMonth(shiftMonth(month, delta));
     setSelected(null);
+  }
+
+  async function cancelMark(word: Word) {
+    if (cancellingRef.current.has(word.id)) return;
+    cancellingRef.current.add(word.id);
+    setCancelling(new Set(cancellingRef.current));
+    try {
+      await api.markWord(word.id, false);
+      setMarkedWords((prev) => prev.filter((w) => w.id !== word.id));
+      toast('已取消重点', 'ok');
+    } catch (e) {
+      toast(e instanceof Error ? e.message : '取消重点失败，请重试', 'warn');
+    } finally {
+      cancellingRef.current.delete(word.id);
+      setCancelling(new Set(cancellingRef.current));
+    }
   }
 
   if (bankId === null) return <div className="page"><div className="panel empty-panel"><h2>还没有可用词库</h2><p>请先运行 <code>pnpm db:seed</code> 导入词书。</p></div></div>;
@@ -68,6 +104,12 @@ export function ProfilePage() {
   const leading = bounds?.firstWeekday ?? 0;
   const days = calendar?.days ?? [];
   const isCurrentMonth = !!home && month?.year === todayParts(home.today).year && month?.month === todayParts(home.today).month;
+
+  async function handleLogout() {
+    try { await logout(); }
+    catch (err) { toast(err instanceof Error ? err.message : '退出登录失败，请重试', 'warn'); }
+    finally { navigate('/login', { replace: true }); }
+  }
 
   return (
     <div className="page page--profile">
@@ -198,15 +240,67 @@ export function ProfilePage() {
         <aside className="profile-side">
           <section className="panel print-card" aria-labelledby="print-title">
             <header className="panel__head"><div><div className="eyebrow">// PRINT WORDS</div><h2 id="print-title" className="panel__title">打印当天学过的单词</h2></div></header>
-            <p>把同一天首次听音的全部单词排成 A4 纸：左边英文，右边中文，5 个词一组；每行 3 组，每页最多 8 行（24 组 / 120 词）。可选择是否带音标，导出为 PDF 或直接打印。</p>
+            <p>把同一天首次听音的全部单词排成 A4 纸：左边英文，右边中文，5 个词一组；每行 2 组，每页最多 8 行（16 组 / 80 词）。可选择是否带音标，导出为 PDF 或直接打印。</p>
             <ul className="print-card__spec">
               <li><span className="eyebrow">PAPER</span> A4 · 纵向</li>
-              <li><span className="eyebrow">LAYOUT</span> 每行 3 组 × 每组 5 词（最多 120 词/页）</li>
+              <li><span className="eyebrow">LAYOUT</span> 每行 2 组 × 每组 5 词（最多 80 词/页）</li>
               <li><span className="eyebrow">OPTION</span> 显示 / 隐藏音标</li>
             </ul>
             <button type="button" className="btn btn--primary btn--block" onClick={() => navigate('/print?date=' + home.today + '&ipa=1')}>
               <Glyph name="printer" size={18} /> 打开打印与导出
             </button>
+          </section>
+
+          <section className="panel marked-panel" aria-labelledby="marked-title">
+            <header className="panel__head">
+              <div>
+                <div className="eyebrow">// IMPORTANT WORDS</div>
+                <h2 id="marked-title" className="panel__title">重点单词</h2>
+              </div>
+              {!markedLoading && !markedError && (
+                <span className="marked-panel__count" aria-label={`共 ${markedWords.length} 个重点单词`}>{markedWords.length} 个</span>
+              )}
+            </header>
+            <p className="marked-panel__desc">在学习卡片、词典或例句速查里点击星标即可标记为重点；标记过的词会列在这里，可以随时取消。</p>
+            {markedLoading && (
+              <div className="marked-panel__status" role="status">
+                <span className="skeleton-line" />
+                <span className="skeleton-line skeleton-line--short" />
+                正在加载重点单词…
+              </div>
+            )}
+            {!markedLoading && markedError && (
+              <div className="marked-panel__error" role="alert">
+                <p>{markedError}</p>
+                <button type="button" className="btn btn--sm btn--secondary" onClick={() => setMarkedTick((n) => n + 1)}>
+                  <Glyph name="refresh" size={15} /> 重试
+                </button>
+              </div>
+            )}
+            {!markedLoading && !markedError && markedWords.length === 0 && (
+              <p className="marked-panel__empty">还没有重点单词。可以在学习卡片、词典或例句速查中点击星标，把难记的词标为重点；标记后会出现在这里。</p>
+            )}
+            {!markedLoading && !markedError && markedWords.length > 0 && (
+              <ul className="marked-list" aria-label="重点单词列表">
+                {markedWords.map((word) => (
+                  <li key={word.id} className="marked-list__item">
+                    <div className="marked-list__word">
+                      <strong className="marked-list__headword">{word.headword}</strong>
+                      <span className="marked-list__meaning">{word.pos ? `${word.pos}. ` : ''}{word.meaningZh || '暂无中文释义'}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn--sm btn--ghost marked-list__cancel"
+                      aria-label={`取消 ${word.headword} 的重点`}
+                      disabled={cancelling.has(word.id)}
+                      onClick={() => void cancelMark(word)}
+                    >
+                      <Glyph name="star" size={14} /> {cancelling.has(word.id) ? '取消中…' : '取消重点'}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
 
           <section className="panel account-card" aria-labelledby="account-title">
@@ -217,10 +311,13 @@ export function ProfilePage() {
               <div><dt>今日</dt><dd>{home.today}</dd></div>
               <div><dt>抗遗忘</dt><dd>{home.anti.status === 'done' ? '今日已完成' : home.anti.dueCount > 0 ? '今日待复习 ' + home.anti.dueCount + ' 词' : '今日无到期词'}</dd></div>
             </dl>
-            <button type="button" className="btn btn--ghost" onClick={() => navigate('/settings')}><Glyph name="settings" size={16} /> 设置与数据源</button>
-            {user?.role === 'admin' && (
-              <button type="button" className="btn btn--ghost" onClick={() => navigate('/admin')}><Glyph name="shield" size={16} /> 管理后台</button>
-            )}
+            <div className="account-card__actions">
+              <button type="button" className="btn btn--secondary btn--block" onClick={() => navigate('/settings')}><Glyph name="settings" size={16} /> 设置与数据源</button>
+              <button type="button" className="btn btn--secondary btn--block account-card__logout" onClick={() => void handleLogout()}><Glyph name="log-out" size={16} /> 退出登录</button>
+              {user?.role === 'admin' && (
+                <button type="button" className="btn btn--ghost" onClick={() => navigate('/admin')}><Glyph name="shield" size={16} /> 管理后台</button>
+              )}
+            </div>
           </section>
         </aside>
       </div>

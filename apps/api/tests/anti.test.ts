@@ -92,14 +92,41 @@ describe('anti-forgetting queue, closure and report', () => {
     const cycleA = h.db.prepare('SELECT completed_at FROM anti_cycles WHERE user_id = ? AND word_id = ?').get(user.userId, ids[0]!) as { completed_at: string | null };
     expect(cycleA.completed_at).toBeNull();
 
-    // Duplicate answer for an already answered word does not overwrite or re-close anything.
-    const dup = await api.post(`/api/sessions/${sid}/answer`, { wordId: ids[0], result: 'forgot' });
-    expect(dup.status).toBe(200);
-    expect(dup.body.accepted).toBe(false);
-    expect(dup.body.item).toEqual({ wordId: ids[0], result: 'known', answeredAt: '2026-03-01T04:00:00.000Z' });
-    expect(dup.body.stats).toEqual({ total: 3, answered: 2, known: 1, forgotten: 1 });
+    // Changing an anti answer before completion is accepted and re-syncs this session's
+    // settled occurrences plus the day's answer row.
+    const changed = await api.post(`/api/sessions/${sid}/answer`, { wordId: ids[0], result: 'forgot' });
+    expect(changed.status).toBe(200);
+    expect(changed.body).toEqual({
+      accepted: true, item: { wordId: ids[0], result: 'forgot', answeredAt: '2026-03-01T04:00:00.000Z' },
+      stats: { total: 3, answered: 2, known: 0, forgotten: 2 },
+    });
+    const occAChanged = h.db.prepare('SELECT day_index, status, result, resolved_on, resolved_session_id FROM anti_occurrences WHERE user_id = ? AND word_id = ? ORDER BY day_index').all(user.userId, ids[0]!) as Array<{ day_index: number; status: string; result: string | null; resolved_on: string | null; resolved_session_id: number | null }>;
+    expect(occAChanged.map((o) => [o.day_index, o.status, o.result, o.resolved_on, o.resolved_session_id])).toEqual([
+      [1, 'done', 'forgot', TODAY, sid],
+      [2, 'done', 'forgot', TODAY, sid],
+      [3, 'done', 'forgot', TODAY, sid],
+      [4, 'done', 'forgot', TODAY, sid],
+      [5, 'pending', null, null, null],
+      [6, 'pending', null, null, null],
+    ]);
+    const dayAChanged = h.db.prepare('SELECT result, first_session_id FROM anti_day_answers WHERE user_id = ? AND bank_id = ? AND local_date = ? AND word_id = ?').get(user.userId, bank.bankId, TODAY, ids[0]!) as { result: string; first_session_id: number };
+    expect(dayAChanged).toEqual({ result: 'forgot', first_session_id: sid });
+    // Repeating the same choice is idempotent.
+    const same = await api.post(`/api/sessions/${sid}/answer`, { wordId: ids[0], result: 'forgot' });
+    expect(same.status).toBe(200);
+    expect(same.body.accepted).toBe(true);
+    expect(same.body.item.result).toBe('forgot');
+    expect(same.body.stats).toEqual({ total: 3, answered: 2, known: 0, forgotten: 2 });
+    // Change it back to known so the rest of the scenario keeps its planned report.
+    const restored = await api.post(`/api/sessions/${sid}/answer`, { wordId: ids[0], result: 'known' });
+    expect(restored.status).toBe(200);
+    expect(restored.body.accepted).toBe(true);
+    expect(restored.body.item.result).toBe('known');
+    expect(restored.body.stats).toEqual({ total: 3, answered: 2, known: 1, forgotten: 1 });
     const dayA = h.db.prepare('SELECT result, first_session_id FROM anti_day_answers WHERE user_id = ? AND bank_id = ? AND local_date = ? AND word_id = ?').get(user.userId, bank.bankId, TODAY, ids[0]!) as { result: string; first_session_id: number };
     expect(dayA).toEqual({ result: 'known', first_session_id: sid });
+    const occAKnown = h.db.prepare("SELECT status, result FROM anti_occurrences WHERE user_id = ? AND word_id = ? AND status = 'done'").all(user.userId, ids[0]!) as Array<{ status: string; result: string }>;
+    expect(occAKnown.every((o) => o.result === 'known')).toBe(true);
 
     // Incomplete completion: 422, no partial writes.
     const incomplete = await api.post(`/api/sessions/${sid}/complete`, {});
@@ -118,7 +145,7 @@ describe('anti-forgetting queue, closure and report', () => {
     expect(report).toEqual({
       kind: 'anti', total: 3, known: 2, forgotten: 1, accuracy: 2 / 3,
       forgottenWords: [{ id: ids[2], headword: 'w003', meaningZh: 'w3 的释义' }],
-      sessionTotal: 3, sessionKnown: 2, remainingDue: 0, completedAt: '2026-03-01T04:00:00.000Z',
+      sessionTotal: 3, sessionKnown: 2, remainingDue: 0, finalReview: null, completedAt: '2026-03-01T04:00:00.000Z',
     });
 
     // Completed snapshot, replay idempotency, and today's cumulative report.
@@ -133,7 +160,7 @@ describe('anti-forgetting queue, closure and report', () => {
       todayReport: {
         kind: 'anti', total: 3, known: 2, forgotten: 1, accuracy: 2 / 3,
         forgottenWords: [{ id: ids[2], headword: 'w003', meaningZh: 'w3 的释义' }],
-        sessionTotal: null, sessionKnown: null, remainingDue: 0, completedAt: '2026-03-01T04:00:00.000Z',
+        sessionTotal: null, sessionKnown: null, remainingDue: 0, finalReview: null, completedAt: '2026-03-01T04:00:00.000Z',
       },
     });
     const noMore = await api.post('/api/sessions', { kind: 'anti', bankId: bank.bankId });
@@ -153,6 +180,47 @@ describe('anti-forgetting queue, closure and report', () => {
     expect(nextDay.body.overdueCount).toBe(0);
     expect(nextDay.body.status).toBe('available');
     expect(nextDay.body.todayReport).toBeNull();
+  });
+
+  it('keeps the report in sync when an answer is changed before completion and locks it afterwards', async () => {
+    const h = await setup();
+    const bank = seedBank(h, { slug: 'core', words: makeWords(2) });
+    const user = await registerUser(h, 'alice');
+    const api = authed(h, user.cookie);
+    const ids = bank.wordIds;
+    seedLearnedWord(h, { userId: user.userId, bankId: bank.bankId, wordId: ids[0]!, learnedOn: newLearnedOn(TODAY, 1) });
+    seedLearnedWord(h, { userId: user.userId, bankId: bank.bankId, wordId: ids[1]!, learnedOn: newLearnedOn(TODAY, 1) });
+    const created = await api.post('/api/sessions', { kind: 'anti', bankId: bank.bankId });
+    const sid: number = created.body.sessionId;
+
+    const first = await api.post(`/api/sessions/${sid}/answer`, { wordId: ids[0], result: 'known' });
+    expect(first.body.accepted).toBe(true);
+    h.advanceHours(1);
+    const changed = await api.post(`/api/sessions/${sid}/answer`, { wordId: ids[0], result: 'forgot' });
+    expect(changed.body).toEqual({
+      accepted: true,
+      item: { wordId: ids[0], result: 'forgot', answeredAt: '2026-03-01T05:00:00.000Z' },
+      stats: { total: 2, answered: 1, known: 0, forgotten: 1 },
+    });
+    const occ = h.db.prepare('SELECT status, result, resolved_on, resolved_at, resolved_session_id FROM anti_occurrences WHERE user_id = ? AND word_id = ? AND day_index = 1').get(user.userId, ids[0]!) as { status: string; result: string; resolved_on: string; resolved_at: string; resolved_session_id: number };
+    expect(occ).toEqual({ status: 'done', result: 'forgot', resolved_on: TODAY, resolved_at: '2026-03-01T04:00:00.000Z', resolved_session_id: sid });
+    const day = h.db.prepare('SELECT result, first_session_id, answered_at FROM anti_day_answers WHERE user_id = ? AND bank_id = ? AND local_date = ? AND word_id = ?').get(user.userId, bank.bankId, TODAY, ids[0]!) as { result: string; first_session_id: number; answered_at: string };
+    expect(day).toEqual({ result: 'forgot', first_session_id: sid, answered_at: '2026-03-01T05:00:00.000Z' });
+    const future = h.db.prepare("SELECT COUNT(*) AS c FROM anti_occurrences WHERE user_id = ? AND word_id = ? AND status = 'pending'").get(user.userId, ids[0]!) as { c: number };
+    expect(future.c).toBe(5);
+
+    await api.post(`/api/sessions/${sid}/answer`, { wordId: ids[1], result: 'known' });
+    const done = await api.post(`/api/sessions/${sid}/complete`, {});
+    expect(done.status).toBe(200);
+    expect(done.body.report).toEqual({
+      kind: 'anti', total: 2, known: 1, forgotten: 1, accuracy: 0.5,
+      forgottenWords: [{ id: ids[0], headword: 'w001', meaningZh: 'w1 的释义' }],
+      sessionTotal: 2, sessionKnown: 1, remainingDue: 0, finalReview: null, completedAt: '2026-03-01T05:00:00.000Z',
+    });
+    expect(done.body.snapshot.status).toBe('completed');
+    const late = await api.post(`/api/sessions/${sid}/answer`, { wordId: ids[0], result: 'known' });
+    expect(late.status).toBe(409);
+    expect(late.body.error.code).toBe('INVALID_PHASE');
   });
 
   it('expires unfinished anti sessions on day rollover, keeps answers, carries pending words and allows a new session', async () => {
@@ -246,7 +314,7 @@ describe('anti-forgetting queue, closure and report', () => {
     expect(report1).toEqual({
       kind: 'anti', total: 2, known: 1, forgotten: 1, accuracy: 0.5,
       forgottenWords: [{ id: ids[1], headword: 'w002', meaningZh: 'w2 的释义' }],
-      sessionTotal: 2, sessionKnown: 1, remainingDue: 1, completedAt: '2026-03-01T04:00:00.000Z',
+      sessionTotal: 2, sessionKnown: 1, remainingDue: 1, finalReview: null, completedAt: '2026-03-01T04:00:00.000Z',
     });
 
     // Still one overdue word left today -> available again with a cumulative todayReport from the first session.
@@ -256,7 +324,7 @@ describe('anti-forgetting queue, closure and report', () => {
       todayReport: {
         kind: 'anti', total: 2, known: 1, forgotten: 1, accuracy: 0.5,
         forgottenWords: [{ id: ids[1], headword: 'w002', meaningZh: 'w2 的释义' }],
-        sessionTotal: null, sessionKnown: null, remainingDue: 1, completedAt: '2026-03-01T04:00:00.000Z',
+        sessionTotal: null, sessionKnown: null, remainingDue: 1, finalReview: null, completedAt: '2026-03-01T04:00:00.000Z',
       },
     });
 
@@ -273,7 +341,7 @@ describe('anti-forgetting queue, closure and report', () => {
     expect(report2).toEqual({
       kind: 'anti', total: 3, known: 2, forgotten: 1, accuracy: 2 / 3,
       forgottenWords: [{ id: ids[1], headword: 'w002', meaningZh: 'w2 的释义' }],
-      sessionTotal: 1, sessionKnown: 1, remainingDue: 0, completedAt: '2026-03-01T04:00:00.000Z',
+      sessionTotal: 1, sessionKnown: 1, remainingDue: 0, finalReview: null, completedAt: '2026-03-01T04:00:00.000Z',
     });
 
     // The first session's frozen report stays as archived; today's live report is cumulative.
@@ -285,7 +353,7 @@ describe('anti-forgetting queue, closure and report', () => {
       todayReport: {
         kind: 'anti', total: 3, known: 2, forgotten: 1, accuracy: 2 / 3,
         forgottenWords: [{ id: ids[1], headword: 'w002', meaningZh: 'w2 的释义' }],
-        sessionTotal: null, sessionKnown: null, remainingDue: 0, completedAt: '2026-03-01T04:00:00.000Z',
+        sessionTotal: null, sessionKnown: null, remainingDue: 0, finalReview: null, completedAt: '2026-03-01T04:00:00.000Z',
       },
     });
     const noMore = await api.post('/api/sessions', { kind: 'anti', bankId: bank.bankId });

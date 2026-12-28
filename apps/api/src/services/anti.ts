@@ -114,6 +114,7 @@ export function buildTodayReport(db: DB, userId: number, bankId: number, today: 
     sessionTotal: null,
     sessionKnown: null,
     remainingDue: dueCount,
+    finalReview: null,
     completedAt,
   };
 }

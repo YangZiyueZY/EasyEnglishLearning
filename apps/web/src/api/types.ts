@@ -2,15 +2,30 @@ export type SourceChoice = 'auto' | 'iciba' | 'baidu' | 'youdao';
 export type AudioSourceChoice = 'auto' | 'iciba' | 'baidu' | 'youdao' | 'lxznjy';
 export type Accent = 'us' | 'uk';
 export type Theme = 'light' | 'dark';
+export type WordFontScale = 'standard' | 'large' | 'xlarge' | 'xxlarge';
+export type FontFormat = 'ttf' | 'otf' | 'woff' | 'woff2';
+export type AccentPalette = 'valley' | 'wuling' | 'ember' | 'abyss' | 'foundation';
+export type MotionLevel = 'off' | 'soft' | 'standard' | 'lively';
 
 export type UserRole = 'user' | 'admin';
 export interface User { id: number; username: string; timezone: string; role: UserRole; }
+export interface CustomFontInfo {
+  fileName: string;
+  format: FontFormat;
+  sizeBytes: number;
+  updatedAt: string;
+}
 export interface Settings {
   currentBankId: number | null;
   audioSource: AudioSourceChoice;
   explainSource: SourceChoice;
   accent: Accent;
   theme: Theme;
+  wordFontScale: WordFontScale;
+  customFont: CustomFontInfo | null;
+  accentPalette: AccentPalette;
+  motionLevel: MotionLevel;
+  contourEnabled: boolean;
 }
 export type BankKind = 'official' | 'custom';
 export interface Bank {
@@ -25,6 +40,7 @@ export interface Bootstrap { user: User; settings: Settings; banks: Bank[]; }
 export interface Word {
   id: number; headword: string; phoneticUs: string | null; phoneticUk: string | null;
   meaningZh: string; pos: string | null;
+  marked?: boolean;
 }
 export interface ScreeningItem extends Word { decision: 'known' | 'unknown' | null; }
 export interface ScreeningStats {
@@ -36,6 +52,7 @@ export type SessionKind = 'learn' | 'review' | 'anti';
 export type SessionPhase = 'screening' | 'recognizing' | 'testing' | 'reviewing' | 'anti_answering' | 'completed';
 export type SessionStatus = 'active' | 'completed' | 'abandoned';
 export interface SessionWord extends Word {
+  marked: boolean;
   heard: boolean;
   answer: 'known' | 'forgot' | null;
   answeredAt: string | null;
@@ -43,6 +60,22 @@ export interface SessionWord extends Word {
   groupNo: number | null;
   position: number;
   weight: number | null;
+}
+export interface FinalReviewAnswer { wordId: number; result: 'known' | 'forgot'; answeredAt: string; }
+export interface FinalReviewState {
+  round: number;
+  wordIds: number[];
+  answers: FinalReviewAnswer[];
+  initialWrongWordIds: number[];
+  stats: { total: number; answered: number; known: number; forgotten: number };
+}
+export interface FinalReviewRoundSummary {
+  round: number; total: number; known: number; forgotten: number;
+}
+export interface FinalReviewReport {
+  initialWrongCount: number;
+  rounds: FinalReviewRoundSummary[];
+  finalWrongCount: number;
 }
 export interface SessionReport {
   kind: 'learn_test' | 'review' | 'anti';
@@ -52,16 +85,19 @@ export interface SessionReport {
   sessionTotal: number | null;
   sessionKnown: number | null;
   remainingDue: number | null;
+  finalReview?: FinalReviewReport | null;
   completedAt: string;
 }
 export interface SessionSnapshot {
   id: number; bankId: number; bankTitle: string;
   kind: SessionKind; phase: SessionPhase; status: SessionStatus;
+  testStage: 'initial' | 'final';
   localDate: string; revision: number; createdAt: string; updatedAt: string;
   screening: { items: ScreeningItem[]; stats: ScreeningStats } | null;
   words: SessionWord[];
   groups: Array<{ groupNo: number; wordIds: number[] }>;
   stats: { total: number; answered: number; known: number; forgotten: number } | null;
+  finalReview: FinalReviewState | null;
   report: SessionReport | null;
 }
 export interface ActiveSessionRef { id: number; phase: string; }
@@ -98,15 +134,48 @@ export interface DictionaryResult {
   definitions: DictionaryDefinition[]; examples: DictionaryExample[];
   source: 'iciba' | 'baidu' | 'youdao' | 'local'; requestedSource: SourceChoice; fallback: boolean; fetchedAt: string;
 }
+export interface QuickLookupMark { wordId: number; bankId: number; marked: boolean; }
+export interface QuickLookupResult extends DictionaryResult {
+  queriedWord: string;
+  matchedWord: string;
+  lemmaFallback: boolean;
+  mark: QuickLookupMark | null;
+}
 export interface ScreenResponse { step: ScreeningStep; stats: ScreeningStats; }
-export interface UndoResponse { undoneStep: ScreeningStep; stats: ScreeningStats; }
+export interface UndoResponse { undoneStep: ScreeningStep; restoredDecision: 'known' | 'unknown' | null; stats: ScreeningStats; }
 export interface HeardResponse { wordId: number; heard: true; learnedOn: string | null; }
 export interface AnswerResponse {
   accepted: boolean; item: { wordId: number; result: 'known' | 'forgot'; answeredAt: string };
   stats: { total: number; answered: number; known: number; forgotten: number };
 }
+export interface MarkWordResponse { wordId: number; marked: boolean; }
+export interface MarkedWordsResponse { bankId: number; count: number; words: Word[]; }
+export type AiStudySource = 'local' | 'site';
+export interface AiStudyQuestion {
+  question: string;
+  options: string[];
+  answerIndex: number;
+  explanation: string;
+}
+export interface AiStudyContent { passage: string; questions: AiStudyQuestion[]; }
+export interface AiStudySaved {
+  content: AiStudyContent;
+  wordIds: number[];
+  source: AiStudySource;
+  providerId: string | null;
+  model: string | null;
+  generatedAt: string;
+}
+export interface AiStudySnapshot {
+  bankId: number;
+  bankTitle: string;
+  date: string;
+  words: Word[];
+  saved: AiStudySaved | null;
+}
 export interface CreateSessionResponse { sessionId: number; created: boolean; }
 export interface DailyReportResponse { report: SessionReport; }
+export interface CompleteSessionResponse { report: SessionReport | null; snapshot: SessionSnapshot; }
 
 /* ---------- 词库中心 / 自建词库 ---------- */
 export type WordbookCatalogStatus = 'idle' | 'downloading' | 'ready' | 'failed';

@@ -20,8 +20,8 @@ test('词库中心 → 新建自建词库 → 文本加词 → 导出 JSON', asy
 
   await page.goto(BASE + '/wordbooks');
   await expect(page.getByRole('heading', { name: '词库中心' })).toBeVisible();
-  await expect(page.locator('.topnav__zh')).toHaveText(['学习', '抗遗忘', '词库', '个人主页']);
-  await expect(page.locator('.mobile-tabs__zh')).toHaveText(['学习', '抗遗忘', '词库', '个人主页']);
+  await expect(page.locator('.topnav__zh')).toHaveText(['学习', '抗遗忘', '词库', 'AI 助学', '个人主页']);
+  await expect(page.locator('.mobile-tabs__zh')).toHaveText(['学习', '抗遗忘', '词库', 'AI 助学', '个人主页']);
   await expect(page.locator('.wb-books .wb-book').first()).toBeVisible();
 
   await page.getByRole('button', { name: /新建词库/ }).first().click();

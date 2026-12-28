@@ -202,7 +202,7 @@ function modelsUrl(def: ProviderDef, base: string): string {
   }
 }
 
-function visionUrl(def: ProviderDef, base: string, model: string): string {
+function generationUrl(def: ProviderDef, base: string, model: string): string {
   switch (def.kind) {
     case 'openai':
       return `${base}/chat/completions`;
@@ -319,7 +319,59 @@ export function buildVisionRequest(input: VisionRequestInput): VisionRequestSpec
     };
   }
 
-  return { url: visionUrl(def, base, model), method: 'POST', headers, body: JSON.stringify(body), model };
+  return { url: generationUrl(def, base, model), method: 'POST', headers, body: JSON.stringify(body), model };
+}
+
+export interface TextRequestInput {
+  providerId: ProviderId;
+  apiKey?: string;
+  baseUrl?: string;
+  model?: string;
+  prompt: string;
+}
+
+export interface TextRequestSpec extends HttpRequestSpec {
+  model: string;
+}
+
+/** 纯文本生成请求：复用现有 provider 的鉴权、Base URL 与模型解析，不要求额外配置 Key。 */
+export function buildTextRequest(input: TextRequestInput): TextRequestSpec {
+  const def = getProviderDef(input.providerId);
+  const { base, key } = resolveConnection(def, input);
+  const model = resolveModel(def, input.model);
+  const prompt = input.prompt.trim();
+  if (!prompt) throw new AiError('config', '生成提示词为空，请重试或更换模型。', { providerId: def.id });
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    ...authHeaders(def, key),
+  };
+
+  let body: Record<string, unknown>;
+  if (def.kind === 'openai') {
+    body = {
+      model,
+      stream: false,
+      messages: [{ role: 'user', content: prompt }],
+    };
+  } else if (def.kind === 'anthropic') {
+    body = {
+      model,
+      max_tokens: 4096,
+      messages: [{ role: 'user', content: prompt }],
+    };
+  } else {
+    body = {
+      contents: [{ role: 'user', parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.6,
+        responseMimeType: 'application/json',
+        maxOutputTokens: 8192,
+      },
+    };
+  }
+
+  return { url: generationUrl(def, base, model), method: 'POST', headers, body: JSON.stringify(body), model };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -494,7 +546,14 @@ function contentToText(content: unknown): string {
     .join('\n');
 }
 
-export function parseVisionResponse(providerId: ProviderId, payload: unknown): string {
+interface ParseTextOptions {
+  /** 请求类型，用于拼出“模型拒绝了识图/文本生成请求”。 */
+  action: string;
+  /** Gemini 未返回文本但 finishReason 非 STOP 时的名词（识图用“单词”，文本用“内容”）。 */
+  emptyNoun: string;
+}
+
+function parseModelTextResponse(providerId: ProviderId, payload: unknown, opts: ParseTextOptions): string {
   const def = getProviderDef(providerId);
   if (!isRecord(payload)) {
     throw new AiError('parse', `${def.name} 返回了无法识别的响应。`, { providerId });
@@ -509,7 +568,7 @@ export function parseVisionResponse(providerId: ProviderId, payload: unknown): s
       text = contentToText(message?.content);
       if (!text && typeof choice.text === 'string') text = choice.text;
       if (!text && typeof message?.refusal === 'string' && message.refusal.trim()) {
-        throw new AiError('empty', `模型拒绝了识图请求：${message.refusal.trim().slice(0, 160)}`, { providerId });
+        throw new AiError('empty', `模型拒绝了${opts.action}请求：${message.refusal.trim().slice(0, 160)}`, { providerId });
       }
     }
   } else if (def.kind === 'anthropic') {
@@ -523,7 +582,7 @@ export function parseVisionResponse(providerId: ProviderId, payload: unknown): s
   } else {
     const feedback = isRecord(payload.promptFeedback) ? payload.promptFeedback : undefined;
     if (feedback && typeof feedback.blockReason === 'string') {
-      throw new AiError('empty', `模型拒绝了识图请求（${feedback.blockReason}）。`, { providerId });
+      throw new AiError('empty', `模型拒绝了${opts.action}请求（${feedback.blockReason}）。`, { providerId });
     }
     const candidates = payload.candidates;
     if (Array.isArray(candidates) && candidates.length > 0 && isRecord(candidates[0])) {
@@ -536,7 +595,7 @@ export function parseVisionResponse(providerId: ProviderId, payload: unknown): s
           .join('');
       }
       if (!text && typeof candidate.finishReason === 'string' && candidate.finishReason !== 'STOP') {
-        throw new AiError('empty', `模型没有返回单词（finishReason: ${candidate.finishReason}），请重试或更换模型。`, { providerId });
+        throw new AiError('empty', `模型没有返回${opts.emptyNoun}（finishReason: ${candidate.finishReason}），请重试或更换模型。`, { providerId });
       }
     }
   }
@@ -546,6 +605,15 @@ export function parseVisionResponse(providerId: ProviderId, payload: unknown): s
     throw new AiError('empty', `${def.name} 没有返回内容，请重试或更换模型。`, { providerId });
   }
   return cleaned;
+}
+
+export function parseVisionResponse(providerId: ProviderId, payload: unknown): string {
+  return parseModelTextResponse(providerId, payload, { action: '识图', emptyNoun: '单词' });
+}
+
+/** 解析各 provider 的纯文本响应；失败时抛出可读的 AiError。 */
+export function parseTextResponse(providerId: ProviderId, payload: unknown): string {
+  return parseModelTextResponse(providerId, payload, { action: '文本生成', emptyNoun: '内容' });
 }
 
 export interface VisionResult {
@@ -559,4 +627,18 @@ export async function requestVision(input: VisionRequestInput & { signal?: Abort
   const spec = buildVisionRequest(input);
   const payload = await execute(spec, def, input.apiKey, input.signal);
   return { text: parseVisionResponse(input.providerId, payload), model: spec.model, providerId: input.providerId };
+}
+
+export interface TextResult {
+  text: string;
+  model: string;
+  providerId: ProviderId;
+}
+
+/** 调用现有 provider 的纯文本生成接口并返回解析后的文本。 */
+export async function requestText(input: TextRequestInput & { signal?: AbortSignal }): Promise<TextResult> {
+  const def = getProviderDef(input.providerId);
+  const spec = buildTextRequest(input);
+  const payload = await execute(spec, def, input.apiKey, input.signal);
+  return { text: parseTextResponse(input.providerId, payload), model: spec.model, providerId: input.providerId };
 }

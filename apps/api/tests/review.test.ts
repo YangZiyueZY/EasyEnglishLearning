@@ -340,7 +340,7 @@ describe('same-day top-up and completion', () => {
     expect(nextDay.body.revision).toBe(topped.body.revision);
   });
 
-  it('completes with all answers, tops up before validation, freezes the report and keeps answers immutable', async () => {
+  it('completes with all answers, tops up before validation, freezes the report and locks answers after completion', async () => {
     const h = await setup();
     const bank = seedBank(h, { slug: 'core', words: makeWords(4) });
     const user = await registerUser(h, 'alice');
@@ -363,11 +363,17 @@ describe('same-day top-up and completion', () => {
       accepted: true, item: { wordId: ids[0], result: 'known', answeredAt: '2026-03-01T04:00:00.000Z' },
       stats: { total: 2, answered: 1, known: 1, forgotten: 0 },
     });
-    // Immutable first write: a different later answer is not accepted.
-    const a0dup = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: ids[0], result: 'forgot' });
-    expect(a0dup.status).toBe(200);
-    expect(a0dup.body.accepted).toBe(false);
-    expect(a0dup.body.item).toEqual({ wordId: ids[0], result: 'known', answeredAt: '2026-03-01T04:00:00.000Z' });
+    // Answers can be changed while the review session is active.
+    const a0Changed = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: ids[0], result: 'forgot' });
+    expect(a0Changed.status).toBe(200);
+    expect(a0Changed.body).toEqual({
+      accepted: true, item: { wordId: ids[0], result: 'forgot', answeredAt: '2026-03-01T04:00:00.000Z' },
+      stats: { total: 2, answered: 1, known: 0, forgotten: 1 },
+    });
+    const a0Back = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: ids[0], result: 'known' });
+    expect(a0Back.body.accepted).toBe(true);
+    expect(a0Back.body.item.result).toBe('known');
+    expect(a0Back.body.stats).toEqual({ total: 2, answered: 1, known: 1, forgotten: 0 });
     // Word outside the session.
     const notInSession = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: ids[3], result: 'known' });
     expect(notInSession.status).toBe(404);
@@ -401,8 +407,9 @@ describe('same-day top-up and completion', () => {
     expect(report).toEqual({
       kind: 'review', total: 3, known: 2, forgotten: 1, accuracy: null,
       forgottenWords: [{ id: ids[1], headword: 'w002', meaningZh: 'w2 的释义' }],
-      sessionTotal: null, sessionKnown: null, remainingDue: null, completedAt: '2026-03-01T04:00:00.000Z',
+      sessionTotal: null, sessionKnown: null, remainingDue: null, finalReview: null, completedAt: '2026-03-01T04:00:00.000Z',
     });
+    expect(completed.body.snapshot).toMatchObject({ id: sessionId, status: 'completed', phase: 'completed', report });
     const snap = await api.get(`/api/sessions/${sessionId}`);
     expect(snap.body.status).toBe('completed');
     expect(snap.body.phase).toBe('completed');
@@ -420,6 +427,7 @@ describe('same-day top-up and completion', () => {
     const replay = await api.post(`/api/sessions/${sessionId}/complete`, {});
     expect(replay.status).toBe(200);
     expect(replay.body.report).toEqual(report);
+    expect(replay.body.snapshot.status).toBe('completed');
     const frozen = await api.get(`/api/sessions/${sessionId}`);
     expect(frozen.body.report).toEqual(report);
   });
@@ -443,7 +451,7 @@ describe('same-day top-up and completion', () => {
     expect(done1.status).toBe(200);
     expect(done1.body.report).toEqual({
       kind: 'review', total: 2, known: 2, forgotten: 0, accuracy: null, forgottenWords: [],
-      sessionTotal: null, sessionKnown: null, remainingDue: null, completedAt: '2026-03-01T04:00:00.000Z',
+      sessionTotal: null, sessionKnown: null, remainingDue: null, finalReview: null, completedAt: '2026-03-01T04:00:00.000Z',
     });
 
     // Same day again: a brand-new session that again includes all M words.

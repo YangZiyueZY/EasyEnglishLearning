@@ -8,6 +8,8 @@ export interface DailyPdfInput {
   bankTitle: string;
   date: string;
   includeIpa: boolean;
+  /** Which pronunciation to print: UK (default) or US. */
+  accent?: IpaAccent;
   words: Array<{
     headword: string;
     phoneticUs: string | null;
@@ -19,13 +21,15 @@ export interface DailyPdfInput {
 
 export type PdfWord = DailyPdfInput['words'][number];
 
+export type IpaAccent = 'uk' | 'us';
+
 /**
  * A4 daily sheet grid (mirrors the reference print layout):
- * 3 group tables per row, 5 word rows per group, up to 8 group rows per page.
- * 3 * 8 * 5 = 120 words/page.
+ * 2 group tables per row, 5 word rows per group, up to 8 group rows per page.
+ * 2 * 8 * 5 = 80 words/page. Two wider columns allow larger card typography.
  */
 export const WORDS_PER_GROUP = 5;
-export const GROUPS_PER_ROW = 3;
+export const GROUPS_PER_ROW = 2;
 export const GROUP_ROWS_PER_PAGE = 8;
 export const GROUPS_PER_PAGE = GROUPS_PER_ROW * GROUP_ROWS_PER_PAGE;
 export const WORDS_PER_PAGE = WORDS_PER_GROUP * GROUPS_PER_PAGE;
@@ -68,28 +72,31 @@ function wrapIpa(value: string): string {
 }
 
 /**
- * Small-font inline IPA for the English cell. Shows one pronunciation when
- * US/UK match, otherwise both; returns '' when includeIpa is false.
+ * Small-font inline IPA for the English cell. Shows only the chosen accent
+ * (UK by default); when that accent is missing it falls back to the other one
+ * and labels the accent actually shown. Returns '' when includeIpa is false.
  */
 export function formatIpa(
   phoneticUs: string | null,
   phoneticUk: string | null,
   includeIpa: boolean,
+  accent: IpaAccent = 'uk',
 ): string {
   if (!includeIpa) return '';
   const us = clean(phoneticUs);
   const uk = clean(phoneticUk);
-  if (us && uk) {
-    if (us === uk) return wrapIpa(us);
-    return `US ${wrapIpa(us)} · UK ${wrapIpa(uk)}`;
+  if (accent === 'us') {
+    if (us) return `US ${wrapIpa(us)}`;
+    if (uk) return `UK ${wrapIpa(uk)}`;
+    return '';
   }
-  if (us) return `US ${wrapIpa(us)}`;
   if (uk) return `UK ${wrapIpa(uk)}`;
+  if (us) return `US ${wrapIpa(us)}`;
   return '';
 }
 
 /**
- * Split words into pages of up to 24 groups x 5 words (3 groups per row, 8 rows),
+ * Split words into pages of up to 16 groups x 5 words (2 groups per row, 8 rows),
  * preserving input order. The last page may contain fewer groups/words; missing
  * slots stay blank.
  */
@@ -107,9 +114,9 @@ export function paginateWords(words: PdfWord[]): PdfWord[][][] {
   return pages;
 }
 
-function renderRow(word: PdfWord, includeIpa: boolean): string {
+function renderRow(word: PdfWord, includeIpa: boolean, accent: IpaAccent): string {
   const headword = escapeHtml(clean(word.headword));
-  const ipa = escapeHtml(formatIpa(word.phoneticUs, word.phoneticUk, includeIpa));
+  const ipa = escapeHtml(formatIpa(word.phoneticUs, word.phoneticUk, includeIpa, accent));
   const pos = escapeHtml(clean(word.pos));
   const meaning = escapeHtml(clean(word.meaningZh));
   const ipaLine = ipa ? `<div class="ipa">${ipa}</div>` : '';
@@ -126,11 +133,11 @@ function renderBlankRow(): string {
   return '<div class="row row--blank"><div class="en"></div><div class="zh"></div></div>';
 }
 
-function renderGroup(words: PdfWord[], includeIpa: boolean): string {
+function renderGroup(words: PdfWord[], includeIpa: boolean, accent: IpaAccent): string {
   // Every table keeps five fixed rows; the last group may contain blank rows.
   const rows = Array.from({ length: WORDS_PER_GROUP }, (_unused, index) => {
     const word = words[index];
-    return word ? renderRow(word, includeIpa) : renderBlankRow();
+    return word ? renderRow(word, includeIpa, accent) : renderBlankRow();
   }).join('');
   return `<section class="group">${rows}</section>`;
 }
@@ -144,8 +151,9 @@ function renderPage(
   const bankTitle = escapeHtml(clean(input.bankTitle) || '每日单词');
   const date = escapeHtml(clean(input.date));
   const pageLabel = `第 ${pageIndex + 1} / ${pageTotal} 页`;
+  const accent: IpaAccent = input.accent === 'us' ? 'us' : 'uk';
   const groupHtml = groups
-    .map((group) => renderGroup(group, input.includeIpa))
+    .map((group) => renderGroup(group, input.includeIpa, accent))
     .join('\n');
   return [
     '<section class="page">',
@@ -183,7 +191,7 @@ const BASE_CSS = `
   .page {
     width: 210mm;
     height: 296mm;
-    padding: 10mm 12mm 8mm 12mm;
+    padding: 8mm 10mm 6mm 10mm;
     background: #ffffff;
     color: #000000;
     display: flex;
@@ -198,21 +206,21 @@ const BASE_CSS = `
     display: flex;
     justify-content: space-between;
     align-items: flex-end;
-    padding-bottom: 2.2mm;
+    padding-bottom: 1.6mm;
     border-bottom: 0.5pt solid #000000;
   }
   .h-left { min-width: 0; padding-right: 4mm; }
   .eyebrow {
     font-family: 'Saira', 'DejaVu Sans', sans-serif;
-    font-size: 6.5pt;
+    font-size: 6.2pt;
     font-weight: 600;
     letter-spacing: 0.16em;
     line-height: 1.2;
-    margin-bottom: 0.9mm;
+    margin-bottom: 0.7mm;
   }
   .bank-title {
     font-family: 'Noto Sans CJK SC', 'Noto Sans', 'DejaVu Sans', sans-serif;
-    font-size: 11pt;
+    font-size: 10.5pt;
     font-weight: 700;
     line-height: 1.2;
     white-space: nowrap;
@@ -222,26 +230,26 @@ const BASE_CSS = `
   .h-right { flex: 0 0 auto; text-align: right; }
   .date {
     font-family: 'Saira', 'DejaVu Sans', sans-serif;
-    font-size: 9pt;
+    font-size: 8.6pt;
     font-weight: 600;
     letter-spacing: 0.05em;
     line-height: 1.2;
   }
   .page-label {
     font-family: 'Noto Sans CJK SC', 'Noto Sans', sans-serif;
-    font-size: 7.5pt;
+    font-size: 7.2pt;
     line-height: 1.2;
-    margin-top: 0.8mm;
+    margin-top: 0.6mm;
   }
   .groups {
     flex: 1 1 auto;
     min-height: 0;
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-auto-rows: 29.6mm;
-    gap: 2mm 2.4mm;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-rows: 31.9mm;
+    gap: 1.2mm 2.4mm;
     align-content: start;
-    padding: 2.4mm 0 1.8mm 0;
+    padding: 1.8mm 0 1.4mm 0;
     overflow: hidden;
   }
   .group {
@@ -259,7 +267,7 @@ const BASE_CSS = `
     flex: 1 1 0;
     min-height: 0;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1.04fr);
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
     align-items: center;
     padding: 0;
     border-bottom: 0.35pt solid #000000;
@@ -273,25 +281,26 @@ const BASE_CSS = `
     flex-wrap: wrap;
     align-items: baseline;
     align-content: center;
-    column-gap: 0.8mm;
-    padding: 0.3mm 1.2mm;
+    column-gap: 0.9mm;
+    padding: 0 1.8mm;
     border-right: 0.35pt solid #000000;
     overflow: hidden;
   }
   .hw {
     font-family: 'Saira', 'DejaVu Sans', 'Noto Sans', sans-serif;
-    font-size: 8.6pt;
+    font-size: 9.5pt;
     font-weight: 600;
-    line-height: 1.12;
+    line-height: 1.06;
     letter-spacing: 0.01em;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    max-width: 100%;
   }
   .ipa {
     font-family: 'DejaVu Sans', 'Noto Sans', 'Noto Sans CJK SC', sans-serif;
-    font-size: 5.7pt;
-    line-height: 1.15;
+    font-size: 6.3pt;
+    line-height: 1.05;
     margin-top: 0;
     white-space: nowrap;
     overflow: hidden;
@@ -300,10 +309,10 @@ const BASE_CSS = `
   }
   .zh {
     font-family: 'Noto Sans CJK SC', 'Noto Sans', 'DejaVu Sans', sans-serif;
-    font-size: 7.2pt;
-    line-height: 1.18;
+    font-size: 7.8pt;
+    line-height: 1.12;
     min-width: 0;
-    padding: 0.3mm 1.2mm;
+    padding: 0 1.8mm;
     overflow: hidden;
     overflow-wrap: anywhere;
     word-break: break-word;
@@ -314,7 +323,7 @@ const BASE_CSS = `
   }
   .zh .pos {
     font-family: 'Saira', 'DejaVu Sans', 'Noto Sans CJK SC', sans-serif;
-    font-size: 6.4pt;
+    font-size: 7pt;
     font-weight: 600;
     letter-spacing: 0.01em;
   }
@@ -326,9 +335,9 @@ const BASE_CSS = `
     justify-content: space-between;
     align-items: center;
     border-top: 0.5pt solid #000000;
-    padding-top: 1.6mm;
+    padding-top: 1.2mm;
     font-family: 'Saira', 'DejaVu Sans', sans-serif;
-    font-size: 6.8pt;
+    font-size: 6.6pt;
     letter-spacing: 0.12em;
     line-height: 1.2;
   }
@@ -342,7 +351,8 @@ const BASE_CSS = `
 
 /**
  * Build the complete self-contained HTML document for the daily printable
- * sheet (A4 portrait, 3 group tables per row x 8 rows; 24 groups x 5 words). Exported for tests.
+ * sheet (A4 portrait, 2 group tables per row x 8 rows; 16 groups x 5 words = 80 words).
+ * Exported for tests.
  */
 export function buildDailyPdfHtml(input: DailyPdfInput): string {
   const words = Array.isArray(input.words) ? input.words : [];

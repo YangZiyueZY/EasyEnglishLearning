@@ -12,6 +12,10 @@ const settingsPatchSchema = z.object({
   explainSource: z.enum(['auto', 'iciba', 'baidu', 'youdao']).optional(),
   accent: z.enum(['us', 'uk']).optional(),
   theme: z.enum(['light', 'dark']).optional(),
+  wordFontScale: z.enum(['standard', 'large', 'xlarge', 'xxlarge']).optional(),
+  accentPalette: z.enum(['valley', 'wuling', 'ember', 'abyss', 'foundation']).optional(),
+  motionLevel: z.enum(['off', 'soft', 'standard', 'lively']).optional(),
+  contourEnabled: z.boolean().optional(),
 }).strict();
 
 export function registerSettingsRoutes(app: FastifyInstance, ctx: AppContext): void {

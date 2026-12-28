@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../api/client';
-import type { ScreeningItem, ScreeningStats, SessionSnapshot, SessionWord, Word } from '../api/types';
+import type { FinalReviewAnswer, FinalReviewState, ScreeningItem, ScreeningStats, SessionSnapshot, SessionWord, Word } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { useSession } from '../hooks/useSession';
 import { useToast } from '../components/Toast';
@@ -14,6 +14,8 @@ import { ReportTop } from '../components/ReportTop';
 import { ProgressBar } from '../components/ProgressBar';
 import { Glyph } from '../components/Glyph';
 import { playWordAudio, PlaybackCancelledError, stopWordAudio } from '../lib/audio';
+
+type SnapshotSetter = Dispatch<SetStateAction<SessionSnapshot | null>>;
 
 function messageOf(e: unknown, fallback: string): string {
   return e instanceof Error ? e.message : fallback;
@@ -38,6 +40,13 @@ export function LearnSessionPage() {
   const navigate = useNavigate();
   const { snapshot, setSnapshot, loading, error, reload, refresh } = useSession(id);
   const [dictWord, setDictWord] = useState<Word | null>(null);
+  const applyDictionaryMark = useCallback((wordId: number, marked: boolean) => {
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+    setDictWord((prev) => prev && prev.id === wordId ? { ...prev, marked } : prev);
+  }, [setSnapshot]);
 
   if (loading && !snapshot) {
     return <div className="session-page"><div className="page-loading" role="status"><span className="skeleton-line" /><span className="skeleton-line skeleton-line--short" /><p>正在恢复学习进度…</p></div></div>;
@@ -61,6 +70,8 @@ export function LearnSessionPage() {
   if (!snapshot) return null;
 
   if (snapshot.phase === 'completed' && snapshot.report) {
+    const finalReview = snapshot.report.finalReview;
+    const hadFinalReview = !!finalReview && (finalReview.initialWrongCount > 0 || finalReview.rounds.length > 0);
     return (
       <div className="session-page session-page--report">
         <ReportTop label="// REPORT · 学习测试" bankTitle={snapshot.bankTitle} onExit={() => navigate('/learn')} exitLabel="返回学习首页" />
@@ -68,10 +79,61 @@ export function LearnSessionPage() {
           report={snapshot.report}
           eyebrow="// LEARN TEST REPORT"
           title="学习测试报告"
-          description="这一轮学习的词已经全部进入抗遗忘排期。忘记的词只做记录，不会在这里重学。"
+          description={hadFinalReview && finalReview
+            ? `这一轮学习的词已经全部进入抗遗忘排期。首测忘记的 ${finalReview.initialWrongCount} 个词进入最后复习，共完成 ${finalReview.rounds.length} 轮；首测的会 / 忘记统计与忘记词清单仍保留在报告中。`
+            : '这一轮学习的词已经全部进入抗遗忘排期。忘记的词只做记录，不会在这里重学。'}
           onConfirm={() => navigate('/learn')}
           confirmLabel="确定，返回学习首页"
         />
+      </div>
+    );
+  }
+
+  if (snapshot.phase === 'completed' && !snapshot.report) {
+    return (
+      <div className="session-page">
+        <div className="panel empty-panel" role="status">
+          <div className="eyebrow">// REPORT</div>
+          <h1>报告尚未就绪</h1>
+          <p>这一轮会话已经结束，但还没有取到报告。请刷新重试，或返回学习首页。</p>
+          <div className="empty-panel__actions">
+            <button type="button" className="btn btn--secondary" onClick={() => void reload()}><Glyph name="refresh" size={16} /> 刷新</button>
+            <button type="button" className="btn btn--primary" onClick={() => navigate('/learn')}>返回学习首页</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 首测有错词时，后端把 testStage 切到 final 并停在最后复习；刷新后仍由服务端轮次恢复。
+  if (snapshot.kind === 'learn' && snapshot.testStage === 'final') {
+    const finalReview = snapshot.finalReview;
+    if (!finalReview) {
+      return (
+        <div className="session-page">
+          <SessionTop eyebrow="// STEP 04 · FINAL REVIEW" title="最后复习" bankTitle={snapshot.bankTitle} onExit={() => navigate('/learn')} />
+          <div className="panel empty-panel" role="alert">
+            <div className="eyebrow">// FINAL REVIEW</div>
+            <h2>最后复习进度尚未就绪</h2>
+            <p>还没有取到本轮的复习词单，请重试。</p>
+            <div className="empty-panel__actions">
+              <button type="button" className="btn btn--secondary" onClick={() => void reload()}><Glyph name="refresh" size={16} /> 重试</button>
+              <button type="button" className="btn btn--primary" onClick={() => navigate('/learn')}>返回学习首页</button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="session-page">
+        <SessionTop
+          eyebrow="// STEP 04 · FINAL REVIEW"
+          title="最后复习"
+          meta={<span>第 {finalReview.round} 轮 · 进度自动保存</span>}
+          bankTitle={snapshot.bankTitle}
+          onExit={() => navigate('/learn')}
+        />
+        <FinalReviewView key={`final-${finalReview.round}`} snapshot={snapshot} review={finalReview} setSnapshot={setSnapshot} refresh={refresh} />
       </div>
     );
   }
@@ -90,13 +152,13 @@ export function LearnSessionPage() {
       {phase === 'screening' && <ScreeningView snapshot={snapshot} setSnapshot={setSnapshot} refresh={refresh} onDictionary={setDictWord} />}
       {phase === 'recognizing' && <RecognizeView snapshot={snapshot} setSnapshot={setSnapshot} onDictionary={setDictWord} />}
       {phase === 'testing' && <TestingView snapshot={snapshot} setSnapshot={setSnapshot} refresh={refresh} />}
-      <WordDetailDialog word={dictWord} open={!!dictWord} onClose={() => setDictWord(null)} />
+      <WordDetailDialog word={dictWord} open={!!dictWord} onClose={() => setDictWord(null)} onMarkChange={applyDictionaryMark} />
     </div>
   );
 }
 
 function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
-  snapshot: SessionSnapshot; setSnapshot: (s: SessionSnapshot) => void; refresh: () => Promise<void>; onDictionary: (w: Word) => void;
+  snapshot: SessionSnapshot; setSnapshot: SnapshotSetter; refresh: () => Promise<void>; onDictionary: (w: Word) => void;
 }) {
   const { settings } = useAuth();
   const toast = useToast();
@@ -111,25 +173,47 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
   const [visibleLimit, setVisibleLimit] = useState(80);
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
+  const statsRef = useRef(stats);
+  statsRef.current = stats;
+  /**
+   * Highest session revision already reflected in the local items/stats. Each accepted
+   * screen/undo bumps the server revision by one and advances this ref when its response
+   * arrives. A polling snapshot is adopted only when its revision is newer, so a slow GET
+   * that predates a local choice can never roll that choice back.
+   */
+  const appliedRevisionRef = useRef(snapshot.revision);
 
   useEffect(() => {
-    if (snapshot.screening) {
-      setItems(snapshot.screening.items);
-      setStats(snapshot.screening.stats);
-    }
+    if (!snapshot.screening) return;
+    if (snapshot.revision <= appliedRevisionRef.current) return;
+    appliedRevisionRef.current = snapshot.revision;
+    setItems(snapshot.screening.items);
+    setStats(snapshot.screening.stats);
   }, [snapshot]);
 
   useEffect(() => () => stopWordAudio(), []);
 
-  const displayed = useMemo(() => items.filter((it) => it.decision !== 'known'), [items]);
-  const visible = displayed.slice(0, visibleLimit);
+  const visible = items.slice(0, visibleLimit);
   const locked = stats.unknown >= stats.limit;
   const audioSettings = { audioSource: settings?.audioSource ?? 'auto', accent: settings?.accent ?? 'us' } as const;
+
+  /** Only one meaning is open at a time; playing or revealing a card closes the previous one. */
+  function focusCard(wordId: number) {
+    setPlayed(new Set([wordId]));
+    setRevealed(new Set());
+  }
+  function openMeaning(wordId: number) {
+    setPlayed(new Set([wordId]));
+    setRevealed(new Set([wordId]));
+  }
+  function closeMeaning(wordId: number) {
+    setRevealed((prev) => { if (!prev.has(wordId)) return prev; const next = new Set(prev); next.delete(wordId); return next; });
+  }
 
   async function handlePlay(word: Word): Promise<boolean> {
     try {
       await playWordAudio(word.headword, audioSettings);
-      setPlayed((prev) => new Set(prev).add(word.id));
+      focusCard(word.id);
       return true;
     } catch (e) {
       if (e instanceof PlaybackCancelledError) return false;
@@ -140,10 +224,22 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
 
   async function decide(wordId: number, decision: 'known' | 'unknown') {
     if (busyWord !== null || undoing || starting) return;
-    if (locked) { toast('已筛满 45 个，先撤销或开始识词', 'info'); return; }
+    const item = items.find((it) => it.id === wordId);
+    const current = item?.decision ?? null;
+    if (current === decision) return;
+    if (locked) {
+      // 满 45 后只允许 unknown -> known；known -> unknown 与未筛词的新选择阻止并提示。
+      if (!(current === 'unknown' && decision === 'known')) {
+        toast('已筛满 45 个「不认识」：只能把「不认识」改为「认识」，或先撤销上一步', 'info');
+        return;
+      }
+    }
     setBusyWord(wordId);
     try {
       const res = await api.screen(snapshotRef.current.id, wordId, decision);
+      // Accepted changes bump the server session revision (idempotent no-ops do not).
+      // If a poll already delivered this step (lastStepNo already matches), don't count it twice.
+      if (statsRef.current.lastStepNo !== res.step.stepNo) appliedRevisionRef.current += 1;
       setStats(res.stats);
       setItems((prev) => prev.map((it) => it.id === wordId ? { ...it, decision: res.step.decision } : it));
     } catch (e) {
@@ -157,10 +253,13 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
     setUndoing(true);
     try {
       const res = await api.undo(snapshotRef.current.id);
+      // Undo bumps the server revision too; skip the bump when a poll already applied it.
+      if (statsRef.current.lastStepNo === res.undoneStep.stepNo) appliedRevisionRef.current += 1;
       setStats(res.stats);
-      setItems((prev) => prev.map((it) => it.id === res.undoneStep.wordId ? { ...it, decision: null } : it));
-      setPlayed((prev) => { const n = new Set(prev); n.delete(res.undoneStep.wordId); return n; });
-      setRevealed((prev) => { const n = new Set(prev); n.delete(res.undoneStep.wordId); return n; });
+      // 撤销改选时恢复改选前的判定；没有前状态时回到未筛。
+      setItems((prev) => prev.map((it) => it.id === res.undoneStep.wordId ? { ...it, decision: res.restoredDecision } : it));
+      setPlayed((prev) => { const next = new Set(prev); next.delete(res.undoneStep.wordId); return next; });
+      setRevealed((prev) => { if (!prev.has(res.undoneStep.wordId)) return prev; const next = new Set(prev); next.delete(res.undoneStep.wordId); return next; });
     } catch (e) {
       toast(messageOf(e, '撤销失败'), 'warn');
       await refresh();
@@ -180,12 +279,13 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
     } finally { setStarting(false); }
   }
 
+  const answersBusy = busyWord !== null || undoing || starting;
   return (
     <>
       <div className="screen-intro">
         <div>
           <div className="eyebrow">// 当前词库 · {snapshot.bankTitle}</div>
-          <p>点卡片循环：第 1 次播放读音，第 2 次显示中文，第 3 次隐藏中文，第 4 次再次播放读音，之后重复。认识的词标「认识」，之后不再出现；不认识的词标「不认识」，进入本轮待学，最多 45 个。</p>
+          <p>点卡片循环：第 1 次播放读音，第 2 次显示中文，第 3 次隐藏中文，第 4 次再次播放读音，之后重复；同一时间只展开一张卡片的中文。标「认识」的词留在列表里，可以改选，但不再进入本轮待学；标「不认识」的词进入本轮待学，最多 45 个。满 45 个后仍可把「不认识」改为「认识」，或撤销上一步。</p>
         </div>
       </div>
 
@@ -197,46 +297,46 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
 
       {locked && (
         <div className="callout callout--warn screen-locked" role="status">
-          <strong>已筛满 45 个。</strong> 本轮勾叉已锁定，只能撤销上一步或点击「开始识词」。
+          <strong>已筛满 45 个「不认识」。</strong> 仍可把已标「不认识」的词改选为「认识」，或撤销上一步；新的「不认识」和未筛词的新选择已锁定。
         </div>
       )}
 
-      {displayed.length === 0 ? (
+      {items.length === 0 ? (
         <div className="panel empty-panel screen-empty">
           <div className="eyebrow">// ALL CLEAR</div>
           <h2>当前没有还需要筛的词了</h2>
-          <p>{stats.unknown > 0 ? '所有还没筛的词都已标为认识。可以撤销上一误标，或回到首页结束。' : '没有标出不认识的词。撤销上一步误标，或返回首页。'}</p>
+          <p>本轮没有可筛选的未学词。可以撤销上一步误标，或返回首页。</p>
           <div className="empty-panel__actions">
             {stats.canUndo && <button type="button" className="btn btn--secondary" onClick={() => void undo()} disabled={undoing}><Glyph name="refresh" size={16} /> 撤销上一步</button>}
             <button type="button" className="btn btn--ghost" onClick={() => window.history.length > 1 ? history.back() : undefined}>返回</button>
           </div>
         </div>
       ) : (
-        <div className="screen-list" aria-label="待筛单词列表">
+        <div className="screen-list" aria-label="筛词单词列表">
           {visible.map((item) => (
             <WordCard
               key={item.id}
               word={item}
-              index={displayed.indexOf(item)}
+              index={items.indexOf(item)}
               played={played.has(item.id)}
               revealed={revealed.has(item.id)}
               answer={item.decision}
               onPlay={() => handlePlay(item)}
-              onReveal={() => setRevealed((prev) => new Set(prev).add(item.id))}
-              onHide={() => setRevealed((prev) => { const next = new Set(prev); next.delete(item.id); return next; })}
+              onReveal={() => openMeaning(item.id)}
+              onHide={() => closeMeaning(item.id)}
               onDictionary={() => onDictionary(item)}
               onAnswer={(v) => { if (v === 'known' || v === 'unknown') void decide(item.id, v); }}
               showAnswers
-              answersDisabled={locked || undoing || starting}
+              answersDisabled={answersBusy}
               answerBusy={busyWord === item.id}
               knownLabel="认识"
               negativeLabel="不认识"
               negativeValue="unknown"
             />
           ))}
-          {displayed.length > visibleLimit && (
+          {items.length > visibleLimit && (
             <button type="button" className="btn btn--ghost screen-list__more" onClick={() => setVisibleLimit((n) => n + 80)}>
-              <Glyph name="arrow-right" size={16} /> 显示更多待筛单词（还有 {displayed.length - visibleLimit} 个）
+              <Glyph name="arrow-right" size={16} /> 显示更多单词（还有 {items.length - visibleLimit} 个）
             </button>
           )}
         </div>
@@ -262,7 +362,7 @@ function ScreeningView({ snapshot, setSnapshot, refresh, onDictionary }: {
 }
 
 function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
-  snapshot: SessionSnapshot; setSnapshot: (s: SessionSnapshot) => void; onDictionary: (w: Word) => void;
+  snapshot: SessionSnapshot; setSnapshot: SnapshotSetter; onDictionary: (w: Word) => void;
 }) {
   const { settings } = useAuth();
   const toast = useToast();
@@ -270,6 +370,8 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
   const storageKey = 'ee:learn:group:' + snapshot.id;
   const lastOrders = useRef<Map<number, number[]>>(new Map());
   const [dictError, setDictError] = useState<string | null>(null);
+  const [markBusy, setMarkBusy] = useState<Set<number>>(() => new Set());
+  const markBusyRef = useRef<Set<number>>(new Set());
 
   function buildOrder(groupIndex: number): number[] {
     const ids = groups[groupIndex]?.wordIds ?? [];
@@ -308,6 +410,19 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
   const isLast = currentGroup >= groups.length - 1;
   const audioSettings = { audioSource: settings?.audioSource ?? 'auto', accent: settings?.accent ?? 'us' } as const;
 
+  /** Only one meaning is open at a time; playing or revealing a card closes the previous one. */
+  function focusCard(wordId: number) {
+    setPlayed(new Set([wordId]));
+    setRevealed(new Set());
+  }
+  function openMeaning(wordId: number) {
+    setPlayed(new Set([wordId]));
+    setRevealed(new Set([wordId]));
+  }
+  function closeMeaning(wordId: number) {
+    setRevealed((prev) => { if (!prev.has(wordId)) return prev; const next = new Set(prev); next.delete(wordId); return next; });
+  }
+
   function goToGroup(index: number) {
     if (index < 0 || index >= groups.length) return;
     stopWordAudio();
@@ -323,13 +438,13 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
     setAudioBusy(word.id);
     try {
       await playWordAudio(word.headword, audioSettings);
-      setPlayed((prev) => new Set(prev).add(word.id));
+      focusCard(word.id);
       if (!snapshotRef.current.words.find((w) => w.id === word.id)?.heard) {
         const res = await api.heard(snapshotRef.current.id, word.id);
-        setSnapshot({
-          ...snapshotRef.current,
-          words: snapshotRef.current.words.map((w) => w.id === word.id ? { ...w, heard: true } : w),
-        });
+        setSnapshot((prev) => prev ? {
+          ...prev,
+          words: prev.words.map((w) => w.id === word.id ? { ...w, heard: true } : w),
+        } : prev);
         if (res.learnedOn) setDictError(null);
       }
       return true;
@@ -338,6 +453,37 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
       toast(messageOf(e, '发音或进度保存失败，请重试'), 'warn');
       return false;
     } finally { setAudioBusy(null); }
+  }
+
+  async function handleMark(word: SessionWord) {
+    if (markBusyRef.current.has(word.id)) return;
+    const next = !word.marked;
+    const applyMark = (marked: boolean) => setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === word.id ? { ...w, marked } : w),
+    } : prev);
+    markBusyRef.current.add(word.id);
+    setMarkBusy(new Set(markBusyRef.current));
+    // 乐观更新：先改本地星标状态，再请求服务端；失败时回滚。
+    applyMark(next);
+    try {
+      const res = await api.markWord(word.id, next);
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === res.wordId ? { ...w, marked: res.marked } : w),
+      } : prev);
+      toast(res.marked ? '已标为重点' : '已取消重点', 'ok');
+    } catch (e) {
+      // 仅当本地仍是本次乐观值时回滚，避免覆盖期间的其他更新。
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === word.id && w.marked === next ? { ...w, marked: !next } : w),
+      } : prev);
+      toast(messageOf(e, '保存重点标记失败，请重试'), 'warn');
+    } finally {
+      markBusyRef.current.delete(word.id);
+      setMarkBusy(new Set(markBusyRef.current));
+    }
   }
 
   async function startTest() {
@@ -372,7 +518,7 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
           <div className="eyebrow">// GROUP {String(currentGroup + 1).padStart(2, '0')} / {String(groups.length).padStart(2, '0')}</div>
           <h2>第 {currentGroup + 1} 组，共 {groups.length} 组</h2>
         </div>
-        <p>点卡片循环：播放读音 → 显示中文 → 隐藏中文 → 再次播放读音…；右侧「词典」看详细解释。本组 5 个词都听过才能进入下一组，每次进入一组都会重新随机顺序。</p>
+        <p>点卡片循环：播放读音 → 显示中文 → 隐藏中文 → 再次播放读音…；同一时间只展开一张卡片的中文。右侧「词典」看详细解释；听完读音后可点星标标记为重点。本组 5 个词都听过才能进入下一组，每次进入一组都会重新随机顺序。</p>
       </div>
 
       <div className="progress-row">
@@ -392,9 +538,13 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
               revealed={revealed.has(word.id)}
               heard={word.heard}
               onPlay={() => handlePlay(word)}
-              onReveal={() => setRevealed((prev) => new Set(prev).add(word.id))}
-              onHide={() => setRevealed((prev) => { const next = new Set(prev); next.delete(word.id); return next; })}
-              onDictionary={() => onDictionary(word)}
+              onReveal={() => openMeaning(word.id)}
+              onHide={() => closeMeaning(word.id)}
+              onDictionary={() => onDictionary(word.heard ? word : { ...word, marked: undefined })}
+              showMark={!!word.heard}
+              marked={word.marked}
+              markBusy={markBusy.has(word.id)}
+              onMark={() => void handleMark(word)}
             />
           ))}
         </div>
@@ -425,29 +575,57 @@ function RecognizeView({ snapshot, setSnapshot, onDictionary }: {
 }
 
 function TestingView({ snapshot, setSnapshot, refresh }: {
-  snapshot: SessionSnapshot; setSnapshot: (s: SessionSnapshot) => void; refresh: () => Promise<void>;
+  snapshot: SessionSnapshot; setSnapshot: SnapshotSetter; refresh: () => Promise<void>;
 }) {
-  const toast = useToast();
   const stats = snapshot.stats ?? { total: snapshot.words.length, answered: 0, known: 0, forgotten: 0 };
 
   const onAnswer = useCallback(async (wordId: number, result: 'known' | 'forgot') => {
     const res = await api.answer(snapshot.id, wordId, result);
-    setSnapshot({
-      ...snapshot,
-      words: snapshot.words.map((w) => w.id === res.item.wordId ? { ...w, answer: res.item.result, answeredAt: res.item.answeredAt } : w),
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === res.item.wordId ? { ...w, answer: res.item.result, answeredAt: res.item.answeredAt } : w),
       stats: res.stats,
-    });
-  }, [snapshot, setSnapshot]);
+    } : prev);
+  }, [snapshot.id, setSnapshot]);
+
+  const onMark = useCallback(async (wordId: number, marked: boolean) => {
+    // 乐观更新：先改本地 marked，再请求服务端；失败时回滚到原状态。
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+    try {
+      const res = await api.markWord(wordId, marked);
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === res.wordId ? { ...w, marked: res.marked } : w),
+      } : prev);
+    } catch (e) {
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === wordId && w.marked === marked ? { ...w, marked: !marked } : w),
+      } : prev);
+      throw e;
+    }
+  }, [setSnapshot]);
+
+  const onMarkChange = useCallback((wordId: number, marked: boolean) => {
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+  }, [setSnapshot]);
 
   const onComplete = useCallback(async () => {
     try {
       const res = await api.complete(snapshot.id);
-      setSnapshot({ ...snapshot, phase: 'completed', status: 'completed', report: res.report });
+      // 首测有错时 report=null 且 snapshot.testStage=final：直接切到最后复习；否则进入报告。
+      setSnapshot({ ...res.snapshot, report: res.report ?? res.snapshot.report });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'NOT_ALL_ANSWERED') await refresh();
       throw e;
     }
-  }, [snapshot, setSnapshot, refresh]);
+  }, [snapshot.id, setSnapshot, refresh]);
 
   return (
     <>
@@ -456,15 +634,133 @@ function TestingView({ snapshot, setSnapshot, refresh }: {
           <div className="eyebrow">// FINAL CHECK</div>
           <h2>这一轮学过的词，全部过一遍</h2>
         </div>
-        <p>每个词点卡片循环：播放读音 → 显示中文 → 隐藏中文；右侧「会」或「忘了」只能选一次。全部答完后完成测试，忘记的词只记录，不在这里重学。</p>
+        <p>每个词点卡片循环：播放读音 → 显示中文 → 隐藏中文，同一时间只展开一张卡片的中文；右侧「会」或「忘了」在完成测试前可以随时改选。全部答完后完成测试，忘记的词只记录，不会在这里重学。</p>
       </div>
       <QuizBoard
         words={snapshot.words}
         stats={stats}
         onAnswer={onAnswer}
         onComplete={onComplete}
+        onMark={onMark}
+        onMarkChange={onMarkChange}
         completeLabel="完成测试"
-        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；提交后本题答案不可修改。"
+        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；勾「会」或「忘了」，完成测试前可以随时改选。"
+      />
+    </>
+  );
+}
+
+function FinalReviewView({ snapshot, review, setSnapshot, refresh }: {
+  snapshot: SessionSnapshot; review: FinalReviewState; setSnapshot: SnapshotSetter; refresh: () => Promise<void>;
+}) {
+  const words = useMemo(() => {
+    const byId = new Map(snapshot.words.map((w) => [w.id, w] as const));
+    const answers = new Map(review.answers.map((a) => [a.wordId, a] as const));
+    const list: SessionWord[] = [];
+    for (const wordId of review.wordIds) {
+      const word = byId.get(wordId);
+      if (!word) continue;
+      const answer = answers.get(wordId);
+      // 最后复习使用本轮自己的作答；首测结果保留在 session_words 里，不在这里显示。
+      list.push({ ...word, answer: answer?.result ?? null, answeredAt: answer?.answeredAt ?? null });
+    }
+    return list;
+  }, [snapshot.words, review.answers, review.wordIds]);
+
+  const onAnswer = useCallback(async (wordId: number, result: 'known' | 'forgot') => {
+    const res = await api.answer(snapshot.id, wordId, result);
+    setSnapshot((prev) => {
+      if (!prev || !prev.finalReview) return prev;
+      const current = prev.finalReview;
+      const nextAnswer: FinalReviewAnswer = { wordId, result: res.item.result, answeredAt: res.item.answeredAt };
+      const exists = current.answers.some((a) => a.wordId === wordId);
+      return {
+        ...prev,
+        finalReview: {
+          ...current,
+          answers: exists ? current.answers.map((a) => a.wordId === wordId ? nextAnswer : a) : [...current.answers, nextAnswer],
+          stats: res.stats,
+        },
+      };
+    });
+  }, [snapshot.id, setSnapshot]);
+
+  const onMark = useCallback(async (wordId: number, marked: boolean) => {
+    // 乐观更新：先改本地 marked，再请求服务端；失败时回滚到原状态。
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+    try {
+      const res = await api.markWord(wordId, marked);
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === res.wordId ? { ...w, marked: res.marked } : w),
+      } : prev);
+    } catch (e) {
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === wordId && w.marked === marked ? { ...w, marked: !marked } : w),
+      } : prev);
+      throw e;
+    }
+  }, [setSnapshot]);
+
+  const onMarkChange = useCallback((wordId: number, marked: boolean) => {
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+  }, [setSnapshot]);
+
+  const onComplete = useCallback(async () => {
+    try {
+      const res = await api.complete(snapshot.id);
+      // report=null + 下一轮 snapshot 时页面自动展示下一轮；全部答对时返回报告。
+      setSnapshot({ ...res.snapshot, report: res.report ?? res.snapshot.report });
+    } catch (e) {
+      if (e instanceof ApiError && e.code === 'NOT_ALL_ANSWERED') await refresh();
+      throw e;
+    }
+  }, [snapshot.id, setSnapshot, refresh]);
+
+  const initialWrong = review.initialWrongWordIds.length;
+  const initialWrongHeadwords = review.initialWrongWordIds
+    .map((wordId) => snapshot.words.find((w) => w.id === wordId)?.headword)
+    .filter((headword): headword is string => !!headword);
+  return (
+    <>
+      <div className="quiz-intro final-review-intro">
+        <div>
+          <div className="eyebrow">// FINAL REVIEW · ROUND {String(review.round).padStart(2, '0')}</div>
+          <h2>最后复习 · 第 {review.round} 轮</h2>
+        </div>
+        <p>首测忘记的词进入最后复习。本轮有 {review.stats.total} 个词，按服务端随机顺序重新过一遍；答对的词不再进入下一轮，仍然忘记的词会重新随机后再来一轮。全部答完后点「完成第 {review.round} 轮」；完成本轮前可以随时改选。</p>
+      </div>
+
+      <div className="stats-inline final-review-meta" aria-label="最后复习概况">
+        <div className="stats-inline__item"><span className="eyebrow">首测错词</span><strong>{initialWrong}</strong><span>进入最后复习</span></div>
+        <div className="stats-inline__item"><span className="eyebrow">当前轮次</span><strong>第 {review.round} 轮</strong><span>逐轮缩小</span></div>
+        <div className="stats-inline__item"><span className="eyebrow">本轮词数</span><strong>{review.stats.total}</strong><span>随机顺序</span></div>
+      </div>
+
+      {initialWrongHeadwords.length > 0 && (
+        <p className="final-review-source">
+          <span className="eyebrow">// 首测错词</span>
+          <span className="final-review-source__words">{initialWrongHeadwords.join(' · ')}</span>
+        </p>
+      )}
+
+      <QuizBoard
+        words={words}
+        stats={review.stats}
+        onAnswer={onAnswer}
+        onComplete={onComplete}
+        onMark={onMark}
+        onMarkChange={onMarkChange}
+        completeLabel={`完成第 ${review.round} 轮`}
+        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；勾「会」或「忘了」，完成本轮前可以随时改选。"
+        sourceTags={false}
       />
     </>
   );

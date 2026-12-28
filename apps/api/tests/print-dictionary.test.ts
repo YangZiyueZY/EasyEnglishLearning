@@ -95,17 +95,31 @@ describe('print data', () => {
       `date=2026-03-01`,
       `bankId=abc&date=2026-03-01`,
       `bankId=${bank.bankId}&date=2026-03-01&ipa=2`,
+      `bankId=${bank.bankId}&date=2026-03-01&accent=au`,
+      `bankId=${bank.bankId}&date=2026-03-01&accent=`,
     ]) {
       const res = await api.get(`/api/print/daily?${query}`);
       expect(res.status).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION_ERROR');
     }
+    for (const accent of ['au', 'US', '']) {
+      for (const method of ['get', 'post'] as const) {
+        const res = method === 'get'
+          ? await api.get(`/api/print/pdf?bankId=${bank.bankId}&date=2026-02-20&ipa=1&accent=${accent}`)
+          : await api.post(`/api/print/pdf?bankId=${bank.bankId}&date=2026-02-20&ipa=1&accent=${accent}`, {});
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+      }
+    }
+    const usDaily = await api.get(`/api/print/daily?bankId=${bank.bankId}&date=2026-02-20&accent=us`);
+    expect(usDaily.status).toBe(200);
+    expect(usDaily.body.count).toBe(0);
     const missingBank = await api.get('/api/print/daily?bankId=99999&date=2026-03-01');
     expect(missingBank.status).toBe(404);
     expect(missingBank.body.error.code).toBe('BANK_NOT_FOUND');
 
     seedUserWord(h, { userId: user.userId, bankId: bank.bankId, wordId: bank.wordIds[0]!, status: 'learned', learnedOn: TODAY, firstHeardAt: '2026-03-01T04:00:00.000Z' });
-    const pdf = await api.get(`/api/print/pdf?bankId=${bank.bankId}&date=${TODAY}&ipa=1`);
+    const pdf = await api.get(`/api/print/pdf?bankId=${bank.bankId}&date=${TODAY}&ipa=1&accent=uk`);
     if (pdf.status === 200) {
       expect(String(pdf.res.headers['content-type'])).toContain('application/pdf');
       expect(String(pdf.res.headers['content-disposition'])).toContain(`filename="words-${TODAY}.pdf"`);
@@ -113,6 +127,21 @@ describe('print data', () => {
     } else {
       expect(pdf.status).toBe(503);
       expect(pdf.body.error.code).toBe('PDF_UNAVAILABLE');
+    }
+    const pdfUs = await api.get(`/api/print/pdf?bankId=${bank.bankId}&date=${TODAY}&ipa=1&accent=us`);
+    expect([200, 503]).toContain(pdfUs.status);
+    if (pdfUs.status === 200) {
+      expect(pdfUs.res.rawPayload.subarray(0, 4).toString('latin1')).toBe('%PDF');
+    } else {
+      expect(pdfUs.body.error.code).toBe('PDF_UNAVAILABLE');
+    }
+    const pdfPost = await api.post(`/api/print/pdf?bankId=${bank.bankId}&date=${TODAY}&ipa=1&accent=us`, {});
+    expect([200, 503]).toContain(pdfPost.status);
+    if (pdfPost.status === 200) {
+      expect(String(pdfPost.res.headers['content-type'])).toContain('application/pdf');
+      expect(pdfPost.res.rawPayload.subarray(0, 4).toString('latin1')).toBe('%PDF');
+    } else {
+      expect(pdfPost.body.error.code).toBe('PDF_UNAVAILABLE');
     }
     const anonPdf = await call(h, 'GET', `/api/print/pdf?bankId=${bank.bankId}&date=${TODAY}&ipa=1`);
     expect(anonPdf.status).toBe(401);

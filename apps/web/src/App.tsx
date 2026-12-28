@@ -22,6 +22,7 @@ const SettingsPage = lazy(() => import('./pages/SettingsPage').then((m) => ({ de
 const WordbooksPage = lazy(() => import('./pages/WordbooksPage').then((m) => ({ default: m.WordbooksPage })));
 const CustomWordbankPage = lazy(() => import('./pages/CustomWordbankPage').then((m) => ({ default: m.CustomWordbankPage })));
 const AiSettingsPage = lazy(() => import('./pages/AiSettingsPage').then((m) => ({ default: m.AiSettingsPage })));
+const AiStudyPage = lazy(() => import('./pages/AiStudyPage').then((m) => ({ default: m.AiStudyPage })));
 const AdminOverviewPage = lazy(() => import('./pages/admin/AdminOverviewPage').then((m) => ({ default: m.AdminOverviewPage })));
 const AdminUsersPage = lazy(() => import('./pages/admin/AdminUsersPage').then((m) => ({ default: m.AdminUsersPage })));
 const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage').then((m) => ({ default: m.AdminSettingsPage })));
@@ -83,6 +84,7 @@ export function App() {
           <Route path="/wordbooks" element={<WordbooksPage />} />
           <Route path="/wordbooks/ai" element={<AiSettingsPage />} />
           <Route path="/wordbooks/:bankId" element={<CustomWordbankPage />} />
+          <Route path="/ai-study" element={<AiStudyPage />} />
         </Route>
         <Route path="/learn/session/:sessionId" element={<LearnSessionPage />} />
         <Route path="/review/session/:sessionId" element={<ReviewSessionPage />} />

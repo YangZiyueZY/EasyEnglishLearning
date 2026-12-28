@@ -3,12 +3,17 @@ import type { Accent, AudioSourceChoice, SourceChoice } from '../providers/dicti
 export type Theme = 'light' | 'dark';
 export type SessionKind = 'learn' | 'review' | 'anti';
 export type SessionPhase = 'screening' | 'recognizing' | 'testing' | 'reviewing' | 'anti_answering' | 'completed';
+export type TestStage = 'initial' | 'final';
 export type SessionStatus = 'active' | 'completed' | 'abandoned';
 export type SessionResult = 'known' | 'forgot';
 export type WordStatus = 'known' | 'to_learn' | 'learning' | 'learned';
 export type SessionWordSource = 'screened_unknown' | 'today' | 'weighted' | 'due';
 export type BankKind = 'official' | 'custom';
 export type UserRole = 'user' | 'admin';
+export type WordFontScale = 'standard' | 'large' | 'xlarge' | 'xxlarge';
+export type FontFormat = 'ttf' | 'otf' | 'woff' | 'woff2';
+export type AccentPalette = 'valley' | 'wuling' | 'ember' | 'abyss' | 'foundation';
+export type MotionLevel = 'off' | 'soft' | 'standard' | 'lively';
 
 export interface UserRow {
   id: number;
@@ -28,6 +33,19 @@ export interface SettingsRow {
   explain_source: SourceChoice;
   accent: Accent;
   theme: Theme;
+  word_font_scale: WordFontScale;
+  accent_palette: AccentPalette;
+  motion_level: MotionLevel;
+  contour_enabled: number;
+  updated_at: string;
+}
+
+export interface UserFontRow {
+  user_id: number;
+  original_name: string;
+  stored_name: string;
+  format: FontFormat;
+  size_bytes: number;
   updated_at: string;
 }
 
@@ -84,6 +102,7 @@ export interface WordApi {
   phoneticUk: string | null;
   meaningZh: string;
   pos: string | null;
+  marked?: boolean;
 }
 
 export interface StudySessionRow {
@@ -95,6 +114,7 @@ export interface StudySessionRow {
   status: SessionStatus;
   local_date: string;
   timezone: string;
+  test_stage: TestStage;
   revision: number;
   summary_json: string | null;
   created_at: string;
@@ -115,8 +135,17 @@ export interface SessionWordRow {
   weight: number | null;
 }
 
-export function mapWord(row: Pick<WordRow, 'id' | 'headword' | 'phonetic_us' | 'phonetic_uk' | 'meaning_zh' | 'pos'>): WordApi {
-  return {
+export interface SessionFinalRoundRow {
+  id: number;
+  session_id: number;
+  round_no: number;
+  word_ids_json: string;
+  started_at: string;
+  completed_at: string | null;
+}
+
+export function mapWord(row: Pick<WordRow, 'id' | 'headword' | 'phonetic_us' | 'phonetic_uk' | 'meaning_zh' | 'pos'>, marked?: boolean): WordApi {
+  const word: WordApi = {
     id: row.id,
     headword: row.headword,
     phoneticUs: row.phonetic_us,
@@ -124,4 +153,6 @@ export function mapWord(row: Pick<WordRow, 'id' | 'headword' | 'phonetic_us' | '
     meaningZh: row.meaning_zh,
     pos: row.pos,
   };
+  if (marked !== undefined) word.marked = marked;
+  return word;
 }

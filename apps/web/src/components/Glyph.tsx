@@ -5,7 +5,7 @@ export type GlyphName =
   | 'arrow-left' | 'arrow-right' | 'chevron-left' | 'chevron-right' | 'shuffle'
   | 'calendar' | 'download' | 'printer' | 'user' | 'close' | 'refresh' | 'clock'
   | 'library' | 'plus' | 'upload' | 'image' | 'trash' | 'edit' | 'search' | 'sparkles'
-  | 'shield' | 'users' | 'sliders' | 'grid' | 'log-out' | 'eye' | 'eye-off';
+  | 'shield' | 'users' | 'sliders' | 'grid' | 'log-out' | 'eye' | 'eye-off' | 'star';
 
 const paths: Record<GlyphName, React.ReactNode> = {
   check: <path d="M4 12.5l5 5L20 6.5" />,
@@ -43,6 +43,7 @@ const paths: Record<GlyphName, React.ReactNode> = {
   'log-out': <><path d="M10 4H4v16h6M14 8l4 4-4 4M8 12h10" /></>,
   eye: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="3" /></>,
   'eye-off': <><path d="M3 3l18 18M10.6 6A9.7 9.7 0 0112 5.5c6 0 9.5 6.5 9.5 6.5a17.6 17.6 0 01-3.4 4.1M6.5 7.5A17 17 0 002.5 12S6 18.5 12 18.5c1.4 0 2.7-.3 3.9-.8" /><path d="M9.9 9.9a3 3 0 004.2 4.2" /></>,
+  star: <path d="M12 3.2l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 17.1 6.6 20l1-6.1L3.2 9.6l6.1-.9L12 3.2z" />,
 };
 
 export function Glyph({ name, size = 20, className, style }: { name: GlyphName; size?: number; className?: string; style?: CSSProperties }) {

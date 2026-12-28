@@ -12,6 +12,7 @@ apps/web/dist
 data/*.db
 data/*.db-*
 data/cache
+data/fonts
 data/print-preview
 data/migration
 test-results

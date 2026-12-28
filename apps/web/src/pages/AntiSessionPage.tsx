@@ -27,22 +27,52 @@ export function AntiSessionPage() {
     if (!snapshot) return;
     try {
       const res = await api.answer(snapshot.id, wordId, result);
-      setSnapshot({
-        ...snapshot,
-        words: snapshot.words.map((w) => w.id === res.item.wordId ? { ...w, answer: res.item.result, answeredAt: res.item.answeredAt } : w),
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === res.item.wordId ? { ...w, answer: res.item.result, answeredAt: res.item.answeredAt } : w),
         stats: res.stats,
-      });
+      } : prev);
     } catch (e) {
       if (e instanceof ApiError && e.code === 'SESSION_EXPIRED') { handleExpired(); }
       throw e;
     }
   }, [snapshot, setSnapshot, handleExpired]);
 
+  const onMark = useCallback(async (wordId: number, marked: boolean) => {
+    if (!snapshot) return;
+    // 乐观更新：先改本地 marked，再请求服务端；失败时回滚到原状态。
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+    try {
+      const res = await api.markWord(wordId, marked);
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === res.wordId ? { ...w, marked: res.marked } : w),
+      } : prev);
+    } catch (e) {
+      setSnapshot((prev) => prev ? {
+        ...prev,
+        words: prev.words.map((w) => w.id === wordId && w.marked === marked ? { ...w, marked: !marked } : w),
+      } : prev);
+      if (e instanceof ApiError && e.code === 'SESSION_EXPIRED') { handleExpired(); }
+      throw e;
+    }
+  }, [snapshot, setSnapshot, handleExpired]);
+
+  const onMarkChange = useCallback((wordId: number, marked: boolean) => {
+    setSnapshot((prev) => prev ? {
+      ...prev,
+      words: prev.words.map((w) => w.id === wordId ? { ...w, marked } : w),
+    } : prev);
+  }, [setSnapshot]);
+
   const onComplete = useCallback(async () => {
     if (!snapshot) return;
     try {
       const res = await api.complete(snapshot.id);
-      setSnapshot({ ...snapshot, phase: 'completed', status: 'completed', report: res.report });
+      setSnapshot({ ...res.snapshot, report: res.report ?? res.snapshot.report });
     } catch (e) {
       if (e instanceof ApiError && e.code === 'SESSION_EXPIRED') { handleExpired(); }
       if (e instanceof ApiError && e.code === 'NOT_ALL_ANSWERED') await refresh();
@@ -138,15 +168,17 @@ export function AntiSessionPage() {
           <div className="eyebrow">// DUE TODAY</div>
           <h2>今天到期的词，全部过一遍</h2>
         </div>
-        <p>这些是今天到期的词，包含之前漏做累加进来的部分，同一个词只出现一次。点击卡片循环：播放读音 → 显示中文 → 隐藏中文；右侧勾「会」或「忘了」。全部答完后点「结束抗遗忘」，查看今天的报告。</p>
+        <p>这些是今天到期的词，包含之前漏做累加进来的部分，同一个词只出现一次。点击卡片循环：播放读音 → 显示中文 → 隐藏中文，同一时间只展开一张卡片；右侧勾「会」或「忘了」，在结束前可以随时改选。全部答完后点「结束抗遗忘」，查看今天的报告。</p>
       </div>
       <QuizBoard
         words={snapshot.words}
         stats={stats}
         onAnswer={onAnswer}
         onComplete={onComplete}
+        onMark={onMark}
+        onMarkChange={onMarkChange}
         completeLabel="结束抗遗忘"
-        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；首次作答不可修改。忘记的词会进入报告与已忘记名单，排期继续。"
+        hints="点击卡片循环：播放读音 / 显示中文 / 隐藏中文；勾「会」或「忘了」，结束抗遗忘前可以随时改选。忘记的词会进入报告与已忘记名单，排期继续。"
       />
     </div>
   );

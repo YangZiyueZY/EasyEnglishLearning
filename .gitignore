@@ -6,6 +6,7 @@ coverage/
 data/*.db
 data/*.db-*
 data/cache/
+data/fonts/
 data/print-preview/
 playwright-report/
 test-results/

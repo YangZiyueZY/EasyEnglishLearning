@@ -39,7 +39,7 @@ describe('learn session creation and screening snapshot', () => {
     expect(String(snap.res.headers['cache-control'])).toBe('no-store');
     expect(snap.body).toMatchObject({
       id: sessionId, bankId: bank.bankId, bankTitle: '核心词库', kind: 'learn', phase: 'screening', status: 'active',
-      localDate: '2026-03-01', revision: 1, words: [], groups: [], stats: null, report: null,
+      localDate: '2026-03-01', testStage: 'initial', revision: 1, words: [], groups: [], stats: null, finalReview: null, report: null,
     });
     expect(snap.body.screening.items).toHaveLength(60);
     expect(snap.body.screening.items[0]).toEqual({
@@ -82,45 +82,98 @@ describe('learn session creation and screening snapshot', () => {
 });
 
 describe('screening decisions, 45 lock and undo stack', () => {
-  it('locks any new decision at 45 unknown words and unlocks after undo', async () => {
+  it('keeps known cards, allows reselect, locks new/flip decisions at 45 and allows unknown->known only', async () => {
     const { h, bank, user, api, sessionId } = await setupLearn(60);
-    for (let i = 0; i < 45; i += 1) {
+    // 44 unknown + 1 known, then one more unknown fills the 45 cap (step 46).
+    for (let i = 0; i < 44; i += 1) {
       const res = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[i], decision: 'unknown' });
       expect(res.status).toBe(200);
       expect(res.body.step).toEqual({ stepNo: i + 1, wordId: bank.wordIds[i], decision: 'unknown' });
-      expect(res.body.stats).toEqual({
-        known: 0, unknown: i + 1, limit: 45, remainingUnseen: 60 - (i + 1), canUndo: true, lastStepNo: i + 1,
-      });
     }
-    const blockedUnknown = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[45], decision: 'unknown' });
+    const knownRes = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[44], decision: 'known' });
+    expect(knownRes.status).toBe(200);
+    expect(knownRes.body.step).toEqual({ stepNo: 45, wordId: bank.wordIds[44], decision: 'known' });
+    expect(knownRes.body.stats).toEqual({
+      known: 1, unknown: 44, limit: 45, remainingUnseen: 15, canUndo: true, lastStepNo: 45,
+    });
+    const filled = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[45], decision: 'unknown' });
+    expect(filled.status).toBe(200);
+    expect(filled.body.step).toEqual({ stepNo: 46, wordId: bank.wordIds[45], decision: 'unknown' });
+    expect(filled.body.stats).toEqual({
+      known: 1, unknown: 45, limit: 45, remainingUnseen: 14, canUndo: true, lastStepNo: 46,
+    });
+
+    // At the cap: unseen words cannot be newly decided (either choice) and known -> unknown is blocked.
+    const blockedUnknown = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[46], decision: 'unknown' });
     expect(blockedUnknown.status).toBe(422);
     expect(blockedUnknown.body.error.code).toBe('SCREENING_FULL');
-    // Even a known decision is rejected once 45 unknown words are active.
-    const blockedKnown = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[45], decision: 'known' });
+    const blockedKnown = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[46], decision: 'known' });
     expect(blockedKnown.status).toBe(422);
     expect(blockedKnown.body.error.code).toBe('SCREENING_FULL');
-    // Re-deciding an already decided word reports ALREADY_DECIDED.
-    const decided = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[0], decision: 'known' });
-    expect(decided.status).toBe(409);
-    expect(decided.body.error.code).toBe('ALREADY_DECIDED');
+    const blockedFlip = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[44], decision: 'unknown' });
+    expect(blockedFlip.status).toBe(422);
+    expect(blockedFlip.body.error.code).toBe('SCREENING_FULL');
 
-    // Undo the latest step (step 45) -> a specific word returns to unseen and screening unlocks.
+    // At the cap, changing an unknown card to known is allowed (unknown 45 -> 44).
+    const upgraded = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[0], decision: 'known' });
+    expect(upgraded.status).toBe(200);
+    expect(upgraded.body.step).toEqual({ stepNo: 47, wordId: bank.wordIds[0], decision: 'known' });
+    expect(upgraded.body.stats).toEqual({
+      known: 2, unknown: 44, limit: 45, remainingUnseen: 14, canUndo: true, lastStepNo: 47,
+    });
+    const replacement = h.db.prepare('SELECT id, step_no, undone_at, superseded_by FROM session_filter_steps WHERE session_id = ? AND step_no = 47').get(sessionId) as { id: number; step_no: number; undone_at: string | null; superseded_by: number | null };
+    const original = h.db.prepare('SELECT id, undone_at, superseded_by FROM session_filter_steps WHERE session_id = ? AND step_no = 1').get(sessionId) as { id: number; undone_at: string | null; superseded_by: number | null };
+    expect(original.undone_at).not.toBeNull();
+    expect(original.superseded_by).toBe(replacement.id);
+    expect(replacement.undone_at).toBeNull();
+    expect(replacement.superseded_by).toBeNull();
+
+    // Undo the reselect: restores the previous unknown decision, not unseen.
     const undone = await api.post(`/api/sessions/${sessionId}/screen/undo`);
     expect(undone.status).toBe(200);
-    expect(undone.body.undoneStep).toEqual({ stepNo: 45, wordId: bank.wordIds[44], decision: 'unknown' });
+    expect(undone.body.undoneStep).toEqual({ stepNo: 47, wordId: bank.wordIds[0], decision: 'known' });
+    expect(undone.body.restoredDecision).toBe('unknown');
     expect(undone.body.stats).toEqual({
-      known: 0, unknown: 44, limit: 45, remainingUnseen: 16, canUndo: true, lastStepNo: 44,
+      known: 1, unknown: 45, limit: 45, remainingUnseen: 14, canUndo: true, lastStepNo: 46,
     });
-    const removed = h.db.prepare('SELECT * FROM user_words WHERE user_id = ? AND word_id = ?').get(user.userId, bank.wordIds[44]);
+    const restoredStep = h.db.prepare('SELECT undone_at, superseded_by FROM session_filter_steps WHERE session_id = ? AND id = ?').get(sessionId, original.id) as { undone_at: string | null; superseded_by: number | null };
+    expect(restoredStep).toEqual({ undone_at: null, superseded_by: null });
+    const word0Row = h.db.prepare('SELECT status, first_queued_at, learned_on FROM user_words WHERE user_id = ? AND word_id = ?').get(user.userId, bank.wordIds[0]) as { status: string; first_queued_at: string | null; learned_on: string | null };
+    expect(word0Row).toEqual({ status: 'to_learn', first_queued_at: '2026-03-01T04:00:00.000Z', learned_on: null });
+
+    // The cap is full again, so known -> unknown stays blocked; a new reselect continues from step 48.
+    const stillBlockedFlip = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[44], decision: 'unknown' });
+    expect(stillBlockedFlip.status).toBe(422);
+    expect(stillBlockedFlip.body.error.code).toBe('SCREENING_FULL');
+    const upgrade2 = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[1], decision: 'known' });
+    expect(upgrade2.status).toBe(200);
+    expect(upgrade2.body.step).toEqual({ stepNo: 48, wordId: bank.wordIds[1], decision: 'known' });
+    expect(upgrade2.body.stats).toEqual({
+      known: 2, unknown: 44, limit: 45, remainingUnseen: 14, canUndo: true, lastStepNo: 48,
+    });
+
+    // Undo back to a word whose prior decision was unknown, then undo the reselect back to unseen.
+    const undoKnown = await api.post(`/api/sessions/${sessionId}/screen/undo`);
+    expect(undoKnown.body.restoredDecision).toBe('unknown');
+    // Undo step 46 (word 45's first decision): no previous state -> returns to unseen and removes user_words.
+    const undoFirst = await api.post(`/api/sessions/${sessionId}/screen/undo`);
+    expect(undoFirst.status).toBe(200);
+    expect(undoFirst.body.undoneStep).toEqual({ stepNo: 46, wordId: bank.wordIds[45], decision: 'unknown' });
+    expect(undoFirst.body.restoredDecision).toBeNull();
+    expect(undoFirst.body.stats).toEqual({
+      known: 1, unknown: 44, limit: 45, remainingUnseen: 15, canUndo: true, lastStepNo: 45,
+    });
+    const removed = h.db.prepare('SELECT * FROM user_words WHERE user_id = ? AND word_id = ?').get(user.userId, bank.wordIds[45]);
     expect(removed).toBeUndefined();
 
-    // New decisions continue from step 46; the undone step number is never reused.
-    const known = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[45], decision: 'known' });
-    expect(known.status).toBe(200);
-    expect(known.body.step).toEqual({ stepNo: 46, wordId: bank.wordIds[45], decision: 'known' });
-    expect(known.body.stats).toEqual({
-      known: 1, unknown: 44, limit: 45, remainingUnseen: 15, canUndo: true, lastStepNo: 46,
+    // Continuing after undo never reuses a step number.
+    const afterUndo = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[45], decision: 'known' });
+    expect(afterUndo.status).toBe(200);
+    expect(afterUndo.body.step).toEqual({ stepNo: 49, wordId: bank.wordIds[45], decision: 'known' });
+    expect(afterUndo.body.stats).toEqual({
+      known: 2, unknown: 44, limit: 45, remainingUnseen: 14, canUndo: true, lastStepNo: 49,
     });
+
     const unknownRow = h.db.prepare('SELECT status, first_queued_at, learned_on FROM user_words WHERE user_id = ? AND word_id = ?').get(user.userId, bank.wordIds[0]) as { status: string; first_queued_at: string | null; learned_on: string | null };
     expect(unknownRow.status).toBe('to_learn');
     expect(unknownRow.first_queued_at).toBe('2026-03-01T04:00:00.000Z');
@@ -129,16 +182,17 @@ describe('screening decisions, 45 lock and undo stack', () => {
     expect(knownRow.status).toBe('known');
     expect(knownRow.first_queued_at).toBeNull();
 
-    // Snapshot: undone word is unseen again (decision null), active decisions kept, sorted by rank.
+    // Snapshot: known cards stay in the list; active decisions are exposed, sorted by rank.
     const snap = await api.get(`/api/sessions/${sessionId}`);
     const items = snap.body.screening.items as Array<{ id: number; decision: string | null }>;
     expect(items).toHaveLength(60);
-    expect(items.find((i) => i.id === bank.wordIds[44])?.decision).toBeNull();
-    expect(items.find((i) => i.id === bank.wordIds[0])?.decision).toBe('unknown');
+    expect(items.find((i) => i.id === bank.wordIds[44])?.decision).toBe('known');
     expect(items.find((i) => i.id === bank.wordIds[45])?.decision).toBe('known');
+    expect(items.find((i) => i.id === bank.wordIds[0])?.decision).toBe('unknown');
+    expect(items.find((i) => i.id === bank.wordIds[46])?.decision).toBeNull();
     expect(items.map((i) => i.id)).toEqual(bank.wordIds);
     expect(snap.body.screening.stats).toEqual({
-      known: 1, unknown: 44, limit: 45, remainingUnseen: 15, canUndo: true, lastStepNo: 46,
+      known: 2, unknown: 44, limit: 45, remainingUnseen: 14, canUndo: true, lastStepNo: 49,
     });
   });
 
@@ -148,15 +202,56 @@ describe('screening decisions, 45 lock and undo stack', () => {
     await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[1], decision: 'unknown' });
     const first = await api.post(`/api/sessions/${sessionId}/screen/undo`);
     expect(first.body.undoneStep).toEqual({ stepNo: 2, wordId: bank.wordIds[1], decision: 'unknown' });
+    expect(first.body.restoredDecision).toBeNull();
     expect(first.body.stats).toEqual({ known: 1, unknown: 0, limit: 45, remainingUnseen: 4, canUndo: true, lastStepNo: 1 });
     const second = await api.post(`/api/sessions/${sessionId}/screen/undo`);
     expect(second.body.undoneStep).toEqual({ stepNo: 1, wordId: bank.wordIds[0], decision: 'known' });
+    expect(second.body.restoredDecision).toBeNull();
     expect(second.body.stats).toEqual({ known: 0, unknown: 0, limit: 45, remainingUnseen: 5, canUndo: false, lastStepNo: null });
     const empty = await api.post(`/api/sessions/${sessionId}/screen/undo`);
     expect(empty.status).toBe(409);
     expect(empty.body.error.code).toBe('NOTHING_TO_UNDO');
     const remainingRows = h.db.prepare('SELECT COUNT(*) AS c FROM user_words WHERE user_id = ? AND bank_id = ?').get(user.userId, bank.bankId) as { c: number };
     expect(remainingRows.c).toBe(0);
+  });
+
+  it('restores the previous decision through a multi-step reselect chain and is idempotent for the same choice', async () => {
+    const { h, bank, user, api, sessionId } = await setupLearn(3);
+    const w0 = bank.wordIds[0]!;
+    // known -> unknown -> known (steps 1, 2, 3); same-choice calls are no-ops.
+    const first = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w0, decision: 'known' });
+    expect(first.body.step.stepNo).toBe(1);
+    const same = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w0, decision: 'known' });
+    expect(same.status).toBe(200);
+    expect(same.body.step).toEqual({ stepNo: 1, wordId: w0, decision: 'known' });
+    expect(same.body.stats).toEqual(first.body.stats);
+    const flip = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w0, decision: 'unknown' });
+    expect(flip.body.step).toEqual({ stepNo: 2, wordId: w0, decision: 'unknown' });
+    expect(flip.body.stats).toEqual({ known: 0, unknown: 1, limit: 45, remainingUnseen: 2, canUndo: true, lastStepNo: 2 });
+    const flipBack = await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w0, decision: 'known' });
+    expect(flipBack.body.step).toEqual({ stepNo: 3, wordId: w0, decision: 'known' });
+    expect(flipBack.body.stats).toEqual({ known: 1, unknown: 0, limit: 45, remainingUnseen: 2, canUndo: true, lastStepNo: 3 });
+
+    const undo1 = await api.post(`/api/sessions/${sessionId}/screen/undo`);
+    expect(undo1.body.undoneStep).toEqual({ stepNo: 3, wordId: w0, decision: 'known' });
+    expect(undo1.body.restoredDecision).toBe('unknown');
+    expect(undo1.body.stats).toEqual({ known: 0, unknown: 1, limit: 45, remainingUnseen: 2, canUndo: true, lastStepNo: 2 });
+    const afterUndo1 = h.db.prepare('SELECT status, first_queued_at FROM user_words WHERE user_id = ? AND word_id = ?').get(user.userId, w0) as { status: string; first_queued_at: string | null };
+    expect(afterUndo1).toEqual({ status: 'to_learn', first_queued_at: '2026-03-01T04:00:00.000Z' });
+
+    const undo2 = await api.post(`/api/sessions/${sessionId}/screen/undo`);
+    expect(undo2.body.undoneStep).toEqual({ stepNo: 2, wordId: w0, decision: 'unknown' });
+    expect(undo2.body.restoredDecision).toBe('known');
+    expect(undo2.body.stats).toEqual({ known: 1, unknown: 0, limit: 45, remainingUnseen: 2, canUndo: true, lastStepNo: 1 });
+    const afterUndo2 = h.db.prepare('SELECT status, first_queued_at FROM user_words WHERE user_id = ? AND word_id = ?').get(user.userId, w0) as { status: string; first_queued_at: string | null };
+    expect(afterUndo2).toEqual({ status: 'known', first_queued_at: null });
+
+    const undo3 = await api.post(`/api/sessions/${sessionId}/screen/undo`);
+    expect(undo3.body.undoneStep).toEqual({ stepNo: 1, wordId: w0, decision: 'known' });
+    expect(undo3.body.restoredDecision).toBeNull();
+    expect(undo3.body.stats).toEqual({ known: 0, unknown: 0, limit: 45, remainingUnseen: 3, canUndo: false, lastStepNo: null });
+    expect(h.db.prepare('SELECT * FROM user_words WHERE user_id = ? AND word_id = ?').get(user.userId, w0)).toBeUndefined();
+    expect((await api.post(`/api/sessions/${sessionId}/screen/undo`)).body.error.code).toBe('NOTHING_TO_UNDO');
   });
 
   it('rejects screening words outside the bank, cross-user access and invalid bodies', async () => {
@@ -181,6 +276,22 @@ describe('screening decisions, 45 lock and undo stack', () => {
 });
 
 describe('start-recognize, heard gating and start-test', () => {
+  it('starts recognizing with only the active unknown decisions in final decision order', async () => {
+    const { bank, api, sessionId } = await setupLearn(4);
+    const [w0, w1, w2] = bank.wordIds;
+    await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w0, decision: 'unknown' });
+    await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w1, decision: 'known' });
+    await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w2, decision: 'unknown' });
+    // Reselect both earlier cards: w1 becomes unknown, w0 becomes known.
+    await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w1, decision: 'unknown' });
+    await api.post(`/api/sessions/${sessionId}/screen`, { wordId: w0, decision: 'known' });
+    const started = await api.post(`/api/sessions/${sessionId}/start-recognize`, {});
+    expect(started.status).toBe(200);
+    expect(started.body.words.map((w: { id: number }) => w.id)).toEqual([w2, w1]);
+    expect(started.body.groups).toEqual([{ groupNo: 0, wordIds: [w2, w1] }]);
+    expect((started.body.screening)).toBeNull();
+  });
+
   it('requires at least one unknown word to start recognizing', async () => {
     const { bank, api, sessionId } = await setupLearn(5);
     await api.post(`/api/sessions/${sessionId}/screen`, { wordId: bank.wordIds[0], decision: 'known' });

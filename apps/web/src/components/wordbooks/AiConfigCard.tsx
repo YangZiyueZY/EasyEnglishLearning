@@ -13,7 +13,7 @@ export function AiConfigCard() {
           <div className="eyebrow">// AI IMAGE EXTRACTION</div>
           <h2 id="wb-ai-title" className="panel__title">AI 识图</h2>
         </div>
-        <Link to="/wordbooks/ai" className="btn btn--secondary btn--sm"><Glyph name="image" size={16} /> AI 识图设置</Link>
+            <Link to="/wordbooks/ai" className="btn btn--secondary btn--sm"><Glyph name="image" size={16} /> AI 设置</Link>
       </header>
       {runtime.ready ? (
         <dl className="kv wb-ai__kv">

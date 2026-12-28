@@ -7,6 +7,9 @@ export function ReportView({ report, eyebrow, title, description, onConfirm, con
   onConfirm: () => void; confirmLabel?: string; extraActions?: ReactNode; backLabel?: string;
 }) {
   const pct = report.accuracy === null ? null : Math.round(report.accuracy * 1000) / 10;
+  // 首测全对时后端仍返回 finalReview 的零值摘要；没有真正进入最后复习就不展示该区块。
+  const finalReview = report.finalReview && (report.finalReview.initialWrongCount > 0 || report.finalReview.rounds.length > 0)
+    ? report.finalReview : null;
   return (
     <section className="report" aria-labelledby="report-title">
       <header className="report__head">
@@ -40,11 +43,48 @@ export function ReportView({ report, eyebrow, title, description, onConfirm, con
         </div>
       </div>
 
+      {finalReview && (
+        <section className="report__final" aria-labelledby="final-review-title">
+          <header className="report__section-head">
+            <div>
+              <div className="eyebrow">// FINAL REVIEW</div>
+              <h2 id="final-review-title">最后复习</h2>
+            </div>
+            <span className="report__count">共 {finalReview.rounds.length} 轮</span>
+          </header>
+          <div className="report__final-summary">
+            <div className="report__final-item"><span>首测错词</span><strong>{finalReview.initialWrongCount}</strong></div>
+            <div className="report__final-item"><span>复习轮次</span><strong>{finalReview.rounds.length}</strong></div>
+            <div className="report__final-item"><span>最后仍忘记</span><strong>{finalReview.finalWrongCount}</strong></div>
+          </div>
+          {finalReview.rounds.length > 0 && (
+            <table className="final-review-table">
+              <thead>
+                <tr><th scope="col">轮次</th><th scope="col">复习词数</th><th scope="col">会</th><th scope="col">忘了</th></tr>
+              </thead>
+              <tbody>
+                {finalReview.rounds.map((round) => (
+                  <tr key={round.round}>
+                    <th scope="row">第 {round.round} 轮</th>
+                    <td>{round.total}</td>
+                    <td>{round.known}</td>
+                    <td>{round.forgotten}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p className="report__final-note">
+            首测忘记的 {finalReview.initialWrongCount} 个词按随机顺序逐轮复习，每轮只保留仍然忘记的词；上面的会 / 忘记统计与忘记词清单保留首测结果。
+          </p>
+        </section>
+      )}
+
       <section className="report__forgot" aria-labelledby="forgot-title">
         <header className="report__section-head">
           <div>
             <div className="eyebrow">// FORGOTTEN</div>
-            <h2 id="forgot-title">忘记的词</h2>
+            <h2 id="forgot-title">{finalReview ? '首测忘记的词' : '忘记的词'}</h2>
           </div>
           <span className="report__count">{report.forgottenWords.length} 个</span>
         </header>

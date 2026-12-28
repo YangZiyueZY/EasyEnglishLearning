@@ -130,7 +130,7 @@ export function AdminAiSettingsPage() {
               <div className="form">
                 <label className="admin-toggle admin-ai-toggle">
                   <input type="checkbox" checked={form.enabled} onChange={(e) => update('enabled', e.target.checked)} disabled={saving} />
-                  <span className="admin-toggle__text"><strong>启用站点默认 AI</strong><span>启用后，没有完整本地 AI 配置的登录用户可在图片识词时由本站服务端使用此配置。停用会保留已保存的字段与 Key，但用户端不可用。还需要「网站设置 → 功能开关 → AI 识图」保持开启。</span></span>
+                  <span className="admin-toggle__text"><strong>启用站点默认 AI</strong><span>启用后，没有完整本地 AI 配置的登录用户可在 AI 识图与 AI 助学时由本站服务端使用此配置。停用会保留已保存的字段与 Key，但两项功能的站点兜底均不可用。AI 识图还需要「网站设置 → 功能开关 → AI 识图」保持开启；AI 助学兜底不受该开关影响。</span></span>
                 </label>
                 <div className="field">
                   <span id="admin-ai-provider-label" className="field__label">提供商 <em>PROVIDER</em></span>

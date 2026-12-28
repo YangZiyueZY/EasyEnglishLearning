@@ -62,6 +62,12 @@ export function migrateSchema(db: DB): void {
   if (!hasColumn(db, 'users', 'last_login_at')) {
     db.exec('ALTER TABLE users ADD COLUMN last_login_at TEXT');
   }
+  if (!hasColumn(db, 'study_sessions', 'test_stage')) {
+    db.exec("ALTER TABLE study_sessions ADD COLUMN test_stage TEXT NOT NULL DEFAULT 'initial'");
+  }
+  if (!hasColumn(db, 'session_filter_steps', 'superseded_by')) {
+    db.exec('ALTER TABLE session_filter_steps ADD COLUMN superseded_by INTEGER');
+  }
   // The base schema creates these tables; ensure indexes exist for older DBs too.
   db.exec('CREATE INDEX IF NOT EXISTS idx_banks_owner ON banks(owner_user_id, kind)');
   db.exec("CREATE INDEX IF NOT EXISTS idx_words_enrichment ON words(enrichment_status) WHERE enrichment_status != 'done'");
@@ -83,6 +89,10 @@ export function migrateSchema(db: DB): void {
           explain_source TEXT NOT NULL DEFAULT 'auto' CHECK(explain_source IN ('auto','iciba','baidu','youdao')),
           accent TEXT NOT NULL DEFAULT 'us' CHECK(accent IN ('us','uk')),
           theme TEXT NOT NULL DEFAULT 'light' CHECK(theme IN ('light','dark')),
+          word_font_scale TEXT NOT NULL DEFAULT 'standard' CHECK(word_font_scale IN ('standard','large','xlarge','xxlarge')),
+          accent_palette TEXT NOT NULL DEFAULT 'valley' CHECK(accent_palette IN ('valley','wuling','ember','abyss','foundation')),
+          motion_level TEXT NOT NULL DEFAULT 'standard' CHECK(motion_level IN ('off','soft','standard','lively')),
+          contour_enabled INTEGER NOT NULL DEFAULT 1 CHECK(contour_enabled IN (0,1)),
           updated_at TEXT NOT NULL
         )
       `);
@@ -93,6 +103,19 @@ export function migrateSchema(db: DB): void {
       db.exec('DROP TABLE user_settings');
       db.exec('ALTER TABLE user_settings_migrated RENAME TO user_settings');
     })();
+  }
+  // Older databases may predate the appearance settings; add them additively.
+  if (!hasColumn(db, 'user_settings', 'word_font_scale')) {
+    db.exec("ALTER TABLE user_settings ADD COLUMN word_font_scale TEXT NOT NULL DEFAULT 'standard'");
+  }
+  if (!hasColumn(db, 'user_settings', 'accent_palette')) {
+    db.exec("ALTER TABLE user_settings ADD COLUMN accent_palette TEXT NOT NULL DEFAULT 'valley'");
+  }
+  if (!hasColumn(db, 'user_settings', 'motion_level')) {
+    db.exec("ALTER TABLE user_settings ADD COLUMN motion_level TEXT NOT NULL DEFAULT 'standard'");
+  }
+  if (!hasColumn(db, 'user_settings', 'contour_enabled')) {
+    db.exec('ALTER TABLE user_settings ADD COLUMN contour_enabled INTEGER NOT NULL DEFAULT 1');
   }
 }
 

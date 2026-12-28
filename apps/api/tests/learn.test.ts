@@ -54,7 +54,7 @@ describe('learning test completion and 21-day schedule', () => {
     const testing = await api.post(`/api/sessions/${sessionId}/start-test`, {});
     expect(testing.body.phase).toBe('testing');
 
-    // First write wins for answers.
+    // Answers can be changed freely before the session completes.
     const first = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: bank.wordIds[0], result: 'known' });
     expect(first.status).toBe(200);
     expect(first.body).toEqual({
@@ -62,11 +62,22 @@ describe('learning test completion and 21-day schedule', () => {
       item: { wordId: bank.wordIds[0], result: 'known', answeredAt: '2026-03-01T04:00:00.000Z' },
       stats: { total: 8, answered: 1, known: 1, forgotten: 0 },
     });
-    const duplicate = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: bank.wordIds[0], result: 'forgot' });
-    expect(duplicate.status).toBe(200);
-    expect(duplicate.body.accepted).toBe(false);
-    expect(duplicate.body.item).toEqual({ wordId: bank.wordIds[0], result: 'known', answeredAt: '2026-03-01T04:00:00.000Z' });
-    expect(duplicate.body.stats).toEqual({ total: 8, answered: 1, known: 1, forgotten: 0 });
+    const changed = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: bank.wordIds[0], result: 'forgot' });
+    expect(changed.status).toBe(200);
+    expect(changed.body).toEqual({
+      accepted: true,
+      item: { wordId: bank.wordIds[0], result: 'forgot', answeredAt: '2026-03-01T04:00:00.000Z' },
+      stats: { total: 8, answered: 1, known: 0, forgotten: 1 },
+    });
+    const changedBack = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: bank.wordIds[0], result: 'known' });
+    expect(changedBack.status).toBe(200);
+    expect(changedBack.body.accepted).toBe(true);
+    expect(changedBack.body.item.result).toBe('known');
+    expect(changedBack.body.stats).toEqual({ total: 8, answered: 1, known: 1, forgotten: 0 });
+    const repeated = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: bank.wordIds[0], result: 'known' });
+    expect(repeated.status).toBe(200);
+    expect(repeated.body.accepted).toBe(true);
+    expect(repeated.body.item).toEqual({ wordId: bank.wordIds[0], result: 'known', answeredAt: '2026-03-01T04:00:00.000Z' });
     // Another word id that is not part of the session.
     const otherBank = seedBank(h, { slug: 'other', words: makeWords(1, 'x') });
     const notInSession = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: otherBank.wordIds[0], result: 'known' });
@@ -96,21 +107,27 @@ describe('learning test completion and 21-day schedule', () => {
     const lastState = await api.get(`/api/sessions/${sessionId}`);
     expect(lastState.body.stats).toEqual({ total: 8, answered: 8, known: 5, forgotten: 3 });
 
+    // First test had forgot words: the session does not end yet. Words become learned and
+    // get anti schedules, and the final-review loop starts with the wrong words.
     const completed = await api.post(`/api/sessions/${sessionId}/complete`, {});
     expect(completed.status).toBe(200);
-    const report = completed.body.report;
-    expect(report).toEqual({
-      kind: 'learn_test',
-      total: 8,
-      known: 5,
-      forgotten: 3,
-      accuracy: null,
-      forgottenWords: bank.wordIds.slice(5).map((wordId, index) => ({ id: wordId, headword: `w00${6 + index}`, meaningZh: `w${6 + index} 的释义` })),
-      sessionTotal: null,
-      sessionKnown: null,
-      remainingDue: null,
-      completedAt: '2026-03-01T04:00:00.000Z',
+    expect(completed.body.report).toBeNull();
+    const stage = completed.body.snapshot;
+    expect(stage).toMatchObject({
+      id: sessionId, kind: 'learn', phase: 'testing', status: 'active', testStage: 'final',
+      stats: { total: 8, answered: 8, known: 5, forgotten: 3 }, report: null,
     });
+    const wrongIds = bank.wordIds.slice(5);
+    expect(stage.finalReview.round).toBe(1);
+    expect(stage.finalReview.initialWrongWordIds).toEqual(wrongIds);
+    expect(stage.finalReview.wordIds.slice().sort((a: number, b: number) => a - b)).toEqual(wrongIds.slice().sort((a: number, b: number) => a - b));
+    expect(new Set(stage.finalReview.wordIds).size).toBe(3);
+    expect(stage.finalReview.answers).toEqual([]);
+    expect(stage.finalReview.stats).toEqual({ total: 3, answered: 0, known: 0, forgotten: 0 });
+    // First-test answers stay in session_words / snapshot.words; final-review answers are separate.
+    expect(stage.words.map((w: { id: number; answer: string | null }) => [w.id, w.answer])).toEqual(
+      bank.wordIds.map((wordId, index) => [wordId, index < 5 ? 'known' : 'forgot']),
+    );
 
     // All words, including forgotten ones, become learned and get a 6-occurrence anti cycle.
     const learnedRows = h.db.prepare("SELECT word_id, status, learned_on, learned_at FROM user_words WHERE user_id = ? AND bank_id = ? ORDER BY word_id").all(user.userId, bank.bankId) as Array<{ word_id: number; status: string; learned_on: string; learned_at: string | null }>;
@@ -144,21 +161,125 @@ describe('learning test completion and 21-day schedule', () => {
     const totalOcc = h.db.prepare('SELECT COUNT(*) AS c FROM anti_occurrences WHERE user_id = ?').get(user.userId) as { c: number };
     expect(totalOcc.c).toBe(48);
 
-    // Completed session snapshot carries the same report.
+    // Refreshing keeps the persisted random round order and empty answers.
+    const refreshed = await api.get(`/api/sessions/${sessionId}`);
+    expect(refreshed.body.testStage).toBe('final');
+    expect(refreshed.body.finalReview.round).toBe(1);
+    expect(refreshed.body.finalReview.wordIds).toEqual(stage.finalReview.wordIds);
+    expect(refreshed.body.finalReview.answers).toEqual([]);
+
+    // Final-review answers are editable and stats are the current round's.
+    const round1: number[] = stage.finalReview.wordIds;
+    const fa0 = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: round1[0], result: 'known' });
+    expect(fa0.status).toBe(200);
+    expect(fa0.body).toEqual({
+      accepted: true,
+      item: { wordId: round1[0], result: 'known', answeredAt: '2026-03-01T04:00:00.000Z' },
+      stats: { total: 3, answered: 1, known: 1, forgotten: 0 },
+    });
+    const fa0Changed = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: round1[0], result: 'forgot' });
+    expect(fa0Changed.body.accepted).toBe(true);
+    expect(fa0Changed.body.item.result).toBe('forgot');
+    expect(fa0Changed.body.stats).toEqual({ total: 3, answered: 1, known: 0, forgotten: 1 });
+    // Refreshing mid-round resumes with the persisted answers and stats.
+    const midRound = await api.get(`/api/sessions/${sessionId}`);
+    expect(midRound.body.finalReview.round).toBe(1);
+    expect(midRound.body.finalReview.wordIds).toEqual(round1);
+    expect(midRound.body.finalReview.answers).toEqual([
+      { wordId: round1[0], result: 'forgot', answeredAt: '2026-03-01T04:00:00.000Z' },
+    ]);
+    expect(midRound.body.finalReview.stats).toEqual({ total: 3, answered: 1, known: 0, forgotten: 1 });
+    // A first-test word that is not part of the current final round cannot be answered here.
+    const notInRound = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: bank.wordIds[0], result: 'known' });
+    expect(notInRound.status).toBe(404);
+    expect(notInRound.body.error.code).toBe('WORD_NOT_IN_SESSION');
+    // An incomplete final round cannot be completed.
+    const incompleteRound = await api.post(`/api/sessions/${sessionId}/complete`, {});
+    expect(incompleteRound.status).toBe(422);
+    expect(incompleteRound.body.error.code).toBe('NOT_ALL_ANSWERED');
+    expect(incompleteRound.body.error.details.missingWordIds).toEqual([round1[1], round1[2]]);
+    await api.post(`/api/sessions/${sessionId}/answer`, { wordId: round1[1], result: 'forgot' });
+    await api.post(`/api/sessions/${sessionId}/answer`, { wordId: round1[2], result: 'known' });
+
+    // Round 1 still has forgot words -> round 2 contains just those words, re-randomised and persisted.
+    const round1Done = await api.post(`/api/sessions/${sessionId}/complete`, {});
+    expect(round1Done.status).toBe(200);
+    expect(round1Done.body.report).toBeNull();
+    const round2Snap = round1Done.body.snapshot;
+    expect(round2Snap).toMatchObject({ status: 'active', testStage: 'final', phase: 'testing' });
+    expect(round2Snap.finalReview.round).toBe(2);
+    const round2: number[] = round2Snap.finalReview.wordIds;
+    expect(round2.slice().sort((a: number, b: number) => a - b)).toEqual([round1[0], round1[1]]!.sort((a: number, b: number) => a - b));
+    expect(round2).not.toEqual([round1[0], round1[1]]);
+    expect(round2Snap.finalReview.answers).toEqual([]);
+    expect(round2Snap.finalReview.stats).toEqual({ total: 2, answered: 0, known: 0, forgotten: 0 });
+    expect(round2Snap.finalReview.initialWrongWordIds).toEqual(wrongIds);
+    expect((await api.get(`/api/sessions/${sessionId}`)).body.finalReview.wordIds).toEqual(round2);
+
+    // Change a round-2 answer back and forth, then finish all known.
+    const r2first = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: round2[0], result: 'forgot' });
+    expect(r2first.body.stats).toEqual({ total: 2, answered: 1, known: 0, forgotten: 1 });
+    const r2changed = await api.post(`/api/sessions/${sessionId}/answer`, { wordId: round2[0], result: 'known' });
+    expect(r2changed.body.accepted).toBe(true);
+    expect(r2changed.body.stats).toEqual({ total: 2, answered: 1, known: 1, forgotten: 0 });
+    await api.post(`/api/sessions/${sessionId}/answer`, { wordId: round2[1], result: 'known' });
+    const finalDone = await api.post(`/api/sessions/${sessionId}/complete`, {});
+    expect(finalDone.status).toBe(200);
+    const report = finalDone.body.report;
+    expect(report).toEqual({
+      kind: 'learn_test',
+      total: 8,
+      known: 5,
+      forgotten: 3,
+      accuracy: null,
+      forgottenWords: bank.wordIds.slice(5).map((wordId, index) => ({ id: wordId, headword: `w00${6 + index}`, meaningZh: `w${6 + index} 的释义` })),
+      sessionTotal: null,
+      sessionKnown: null,
+      remainingDue: null,
+      finalReview: {
+        initialWrongCount: 3,
+        rounds: [
+          { round: 1, total: 3, known: 1, forgotten: 2 },
+          { round: 2, total: 2, known: 2, forgotten: 0 },
+        ],
+        finalWrongCount: 0,
+      },
+      completedAt: '2026-03-01T04:00:00.000Z',
+    });
+    expect(finalDone.body.snapshot).toMatchObject({ status: 'completed', phase: 'completed', testStage: 'final', report });
+
+    // Final-review rounds/answers are persisted separately from the frozen first-test results.
+    const finalRounds = h.db.prepare('SELECT round_no, word_ids_json, completed_at FROM session_final_rounds WHERE session_id = ? ORDER BY round_no').all(sessionId) as Array<{ round_no: number; word_ids_json: string; completed_at: string | null }>;
+    expect(finalRounds).toEqual([
+      { round_no: 1, word_ids_json: JSON.stringify(round1), completed_at: '2026-03-01T04:00:00.000Z' },
+      { round_no: 2, word_ids_json: JSON.stringify(round2), completed_at: '2026-03-01T04:00:00.000Z' },
+    ]);
+    const finalAnswers = h.db.prepare('SELECT COUNT(*) AS c FROM session_final_answers WHERE session_id = ?').get(sessionId) as { c: number };
+    expect(finalAnswers.c).toBe(5);
+    const firstTestResults = h.db.prepare('SELECT result, COUNT(*) AS c FROM session_words WHERE session_id = ? GROUP BY result ORDER BY result').all(sessionId) as Array<{ result: string; c: number }>;
+    expect(firstTestResults).toEqual([{ result: 'forgot', c: 3 }, { result: 'known', c: 5 }]);
+
+    // Completed session snapshot carries the same report and keeps the first-test answers.
     const doneSnap = await api.get(`/api/sessions/${sessionId}`);
     expect(doneSnap.status).toBe(200);
     expect(doneSnap.body.status).toBe('completed');
     expect(doneSnap.body.phase).toBe('completed');
+    expect(doneSnap.body.testStage).toBe('final');
     expect(doneSnap.body.groups).toEqual([]);
     expect(doneSnap.body.report).toEqual(report);
     expect(doneSnap.body.stats).toEqual({ total: 8, answered: 8, known: 5, forgotten: 3 });
+    expect(doneSnap.body.finalReview.round).toBe(2);
     expect(doneSnap.body.words.every((w: { answer: string | null }) => w.answer !== null)).toBe(true);
+    expect(doneSnap.body.words.map((w: { answer: string | null }) => w.answer)).toEqual([
+      'known', 'known', 'known', 'known', 'known', 'forgot', 'forgot', 'forgot',
+    ]);
 
     // Replay is idempotent, even on a later day.
     h.advanceDays(3);
     const replay = await api.post(`/api/sessions/${sessionId}/complete`, {});
     expect(replay.status).toBe(200);
     expect(replay.body.report).toEqual(report);
+    expect(replay.body.snapshot.status).toBe('completed');
     const noNewOcc = h.db.prepare('SELECT COUNT(*) AS c FROM anti_occurrences WHERE user_id = ?').get(user.userId) as { c: number };
     expect(noNewOcc.c).toBe(48);
     // Answering a completed session is rejected.
@@ -194,6 +315,10 @@ describe('learning test completion and 21-day schedule', () => {
     const completed = await api.post(`/api/sessions/${sessionId}/complete`, {});
     expect(completed.status).toBe(200);
     expect(completed.body.report.completedAt).toBe('2026-03-02T04:00:00.000Z');
+    // No mistakes in the first test: no final review rounds, session completes immediately.
+    expect(completed.body.report.finalReview).toEqual({ initialWrongCount: 0, rounds: [], finalWrongCount: 0 });
+    expect(completed.body.snapshot).toMatchObject({ status: 'completed', phase: 'completed', testStage: 'initial', finalReview: null });
+    expect(completed.body.snapshot.report.finalReview).toEqual({ initialWrongCount: 0, rounds: [], finalWrongCount: 0 });
 
     const getCycle = (wordId: number) => h.db.prepare('SELECT id, base_on FROM anti_cycles WHERE user_id = ? AND word_id = ?').get(user.userId, wordId) as { id: number; base_on: string };
     const cycle0 = getCycle(bank.wordIds[0]!);

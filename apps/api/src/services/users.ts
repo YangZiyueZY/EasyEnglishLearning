@@ -1,25 +1,52 @@
 import type { DB } from '../db/client.ts';
 import type { Accent, AudioSourceChoice, SourceChoice } from '../providers/dictionary.ts';
-import type { BankRow, SettingsRow, Theme, UserRow } from '../lib/rows.ts';
+import type {
+  AccentPalette, BankRow, MotionLevel, SettingsRow, Theme, UserFontRow, UserRow, WordFontScale,
+} from '../lib/rows.ts';
 import type { BankApi, BootstrapResponse, SettingsApi, UserApi } from '../lib/api-types.ts';
 import { bankWordCount, getAccessibleBank, listAccessibleBanks, mapBank } from './bankAccess.ts';
+import { getFontRow, mapFontInfo } from './fonts.ts';
 
 export const SOURCE_CHOICES: readonly SourceChoice[] = ['auto', 'iciba', 'baidu', 'youdao'];
 export const AUDIO_SOURCE_CHOICES: readonly AudioSourceChoice[] = ['auto', 'iciba', 'baidu', 'youdao', 'lxznjy'];
 export const ACCENT_CHOICES: readonly Accent[] = ['us', 'uk'];
 export const THEME_CHOICES: readonly Theme[] = ['light', 'dark'];
+export const WORD_FONT_SCALE_CHOICES: readonly WordFontScale[] = ['standard', 'large', 'xlarge', 'xxlarge'];
+export const ACCENT_PALETTE_CHOICES: readonly AccentPalette[] = ['valley', 'wuling', 'ember', 'abyss', 'foundation'];
+export const MOTION_LEVEL_CHOICES: readonly MotionLevel[] = ['off', 'soft', 'standard', 'lively'];
 
 export function mapUser(row: Pick<UserRow, 'id' | 'username' | 'timezone' | 'role'>): UserApi {
   return { id: row.id, username: row.username, timezone: row.timezone, role: row.role };
 }
 
-export function mapSettings(row: SettingsRow): SettingsApi {
+function normalizeFontScale(value: unknown): WordFontScale {
+  return (WORD_FONT_SCALE_CHOICES as readonly unknown[]).includes(value) ? (value as WordFontScale) : 'standard';
+}
+
+function normalizeAccentPalette(value: unknown): AccentPalette {
+  return (ACCENT_PALETTE_CHOICES as readonly unknown[]).includes(value) ? (value as AccentPalette) : 'valley';
+}
+
+function normalizeMotionLevel(value: unknown): MotionLevel {
+  return (MOTION_LEVEL_CHOICES as readonly unknown[]).includes(value) ? (value as MotionLevel) : 'standard';
+}
+
+function normalizeContourEnabled(value: unknown): boolean {
+  return value !== 0 && value !== false && value !== '0';
+}
+
+export function mapSettings(row: SettingsRow, font?: UserFontRow | null): SettingsApi {
   return {
     currentBankId: row.current_bank_id ?? null,
     audioSource: row.audio_source,
     explainSource: row.explain_source,
     accent: row.accent,
     theme: row.theme,
+    wordFontScale: normalizeFontScale(row.word_font_scale),
+    customFont: font ? mapFontInfo(font) : null,
+    accentPalette: normalizeAccentPalette(row.accent_palette),
+    motionLevel: normalizeMotionLevel(row.motion_level),
+    contourEnabled: normalizeContourEnabled(row.contour_enabled),
   };
 }
 
@@ -88,7 +115,17 @@ export function getBootstrap(db: DB, userId: number, nowIso: string): BootstrapR
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as UserRow | undefined;
   if (!user) throw new Error(`user ${userId} not found`);
   const settings = ensureSettings(db, userId, nowIso);
-  return { user: mapUser(user), settings: mapSettings(settings), banks: listAccessibleBankApis(db, userId) };
+  return {
+    user: mapUser(user),
+    settings: mapSettings(settings, getFontRow(db, userId)),
+    banks: listAccessibleBankApis(db, userId),
+  };
+}
+
+/** Settings API payload for a user, including the account custom-font metadata. */
+export function getSettings(db: DB, userId: number, nowIso: string): SettingsApi {
+  const settings = ensureSettings(db, userId, nowIso);
+  return mapSettings(settings, getFontRow(db, userId));
 }
 
 export interface SettingsPatch {
@@ -97,6 +134,10 @@ export interface SettingsPatch {
   explainSource?: SourceChoice;
   accent?: Accent;
   theme?: Theme;
+  wordFontScale?: WordFontScale;
+  accentPalette?: AccentPalette;
+  motionLevel?: MotionLevel;
+  contourEnabled?: boolean;
 }
 
 export function updateSettings(db: DB, userId: number, patch: SettingsPatch, nowIso: string): SettingsApi {
@@ -107,10 +148,21 @@ export function updateSettings(db: DB, userId: number, patch: SettingsPatch, now
     explain_source: patch.explainSource ?? current.explain_source,
     accent: patch.accent ?? current.accent,
     theme: patch.theme ?? current.theme,
+    word_font_scale: patch.wordFontScale ?? normalizeFontScale(current.word_font_scale),
+    accent_palette: patch.accentPalette ?? normalizeAccentPalette(current.accent_palette),
+    motion_level: patch.motionLevel ?? normalizeMotionLevel(current.motion_level),
+    contour_enabled: patch.contourEnabled !== undefined
+      ? (patch.contourEnabled ? 1 : 0)
+      : (normalizeContourEnabled(current.contour_enabled) ? 1 : 0),
   };
   db.prepare(
-    `UPDATE user_settings SET current_bank_id = ?, audio_source = ?, explain_source = ?, accent = ?, theme = ?, updated_at = ? WHERE user_id = ?`,
-  ).run(next.current_bank_id, next.audio_source, next.explain_source, next.accent, next.theme, nowIso, userId);
+    `UPDATE user_settings SET current_bank_id = ?, audio_source = ?, explain_source = ?, accent = ?, theme = ?,
+            word_font_scale = ?, accent_palette = ?, motion_level = ?, contour_enabled = ?, updated_at = ?
+     WHERE user_id = ?`,
+  ).run(
+    next.current_bank_id, next.audio_source, next.explain_source, next.accent, next.theme,
+    next.word_font_scale, next.accent_palette, next.motion_level, next.contour_enabled, nowIso, userId,
+  );
   const row = db.prepare('SELECT * FROM user_settings WHERE user_id = ?').get(userId) as SettingsRow;
-  return mapSettings(row);
+  return mapSettings(row, getFontRow(db, userId));
 }

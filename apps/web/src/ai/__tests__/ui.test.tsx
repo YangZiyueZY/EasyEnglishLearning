@@ -47,7 +47,7 @@ describe('AiSettingsPage', () => {
     vi.stubGlobal('fetch', fetchMock);
     const { container } = renderSettings();
 
-    expect(screen.getByRole('heading', { name: 'AI 识图设置' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'AI 设置' })).toBeTruthy();
     expect(container.querySelectorAll('input[name="ai-provider"]').length).toBe(7);
     expect(screen.getByRole('heading', { name: '本地配置优先' })).toBeTruthy();
     expect(container.textContent).toContain(AI_CONFIG_STORAGE_KEY);

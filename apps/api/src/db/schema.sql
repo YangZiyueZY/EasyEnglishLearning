@@ -90,8 +90,30 @@ CREATE TABLE IF NOT EXISTS user_settings (
   explain_source TEXT NOT NULL DEFAULT 'auto' CHECK(explain_source IN ('auto','iciba','baidu','youdao')),
   accent TEXT NOT NULL DEFAULT 'us' CHECK(accent IN ('us','uk')),
   theme TEXT NOT NULL DEFAULT 'light' CHECK(theme IN ('light','dark')),
+  word_font_scale TEXT NOT NULL DEFAULT 'standard' CHECK(word_font_scale IN ('standard','large','xlarge','xxlarge')),
+  accent_palette TEXT NOT NULL DEFAULT 'valley' CHECK(accent_palette IN ('valley','wuling','ember','abyss','foundation')),
+  motion_level TEXT NOT NULL DEFAULT 'standard' CHECK(motion_level IN ('off','soft','standard','lively')),
+  contour_enabled INTEGER NOT NULL DEFAULT 1 CHECK(contour_enabled IN (0,1)),
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_fonts (
+  user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  original_name TEXT NOT NULL,
+  stored_name TEXT NOT NULL,
+  format TEXT NOT NULL CHECK(format IN ('ttf','otf','woff','woff2')),
+  size_bytes INTEGER NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_word_marks (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  word_id INTEGER NOT NULL REFERENCES words(id) ON DELETE CASCADE,
+  bank_id INTEGER NOT NULL REFERENCES banks(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, word_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_word_marks_bank ON user_word_marks(user_id, bank_id);
 
 CREATE TABLE IF NOT EXISTS user_words (
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -118,6 +140,7 @@ CREATE TABLE IF NOT EXISTS study_sessions (
   status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active','completed','abandoned')),
   local_date TEXT NOT NULL,
   timezone TEXT NOT NULL,
+  test_stage TEXT NOT NULL DEFAULT 'initial' CHECK(test_stage IN ('initial','final')),
   revision INTEGER NOT NULL DEFAULT 1,
   summary_json TEXT,
   created_at TEXT NOT NULL,
@@ -136,6 +159,7 @@ CREATE TABLE IF NOT EXISTS session_filter_steps (
   decision TEXT NOT NULL CHECK(decision IN ('known','unknown')),
   created_at TEXT NOT NULL,
   undone_at TEXT,
+  superseded_by INTEGER,
   UNIQUE(session_id, step_no)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_filter_steps_active_word
@@ -155,6 +179,40 @@ CREATE TABLE IF NOT EXISTS session_words (
   PRIMARY KEY (session_id, word_id)
 );
 CREATE INDEX IF NOT EXISTS idx_session_words_session_group ON session_words(session_id, group_no, position);
+
+CREATE TABLE IF NOT EXISTS session_final_rounds (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id INTEGER NOT NULL REFERENCES study_sessions(id) ON DELETE CASCADE,
+  round_no INTEGER NOT NULL,
+  word_ids_json TEXT NOT NULL,
+  started_at TEXT NOT NULL,
+  completed_at TEXT,
+  UNIQUE(session_id, round_no)
+);
+CREATE INDEX IF NOT EXISTS idx_session_final_rounds_session ON session_final_rounds(session_id, round_no);
+
+CREATE TABLE IF NOT EXISTS session_final_answers (
+  session_id INTEGER NOT NULL REFERENCES study_sessions(id) ON DELETE CASCADE,
+  round_no INTEGER NOT NULL,
+  word_id INTEGER NOT NULL REFERENCES words(id) ON DELETE CASCADE,
+  result TEXT NOT NULL CHECK(result IN ('known','forgot')),
+  answered_at TEXT NOT NULL,
+  PRIMARY KEY (session_id, round_no, word_id)
+);
+
+CREATE TABLE IF NOT EXISTS ai_study_daily (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  bank_id INTEGER NOT NULL REFERENCES banks(id) ON DELETE CASCADE,
+  local_date TEXT NOT NULL,
+  word_ids_json TEXT NOT NULL,
+  content_json TEXT NOT NULL,
+  source TEXT NOT NULL CHECK(source IN ('local','site')),
+  provider_id TEXT,
+  model TEXT,
+  generated_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, bank_id, local_date)
+);
 
 CREATE TABLE IF NOT EXISTS anti_cycles (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

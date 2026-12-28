@@ -3,14 +3,18 @@ import { createPortal } from 'react-dom';
 import { Glyph } from './Glyph';
 
 export function Modal({
-  open, title, eyebrow, onClose, children, footer, size = 'md',
+  open, title, eyebrow, onClose, children, footer, size = 'md', onEscape,
 }: {
   open: boolean; title: string; eyebrow?: string; onClose: () => void;
   children: ReactNode; footer?: ReactNode; size?: 'sm' | 'md' | 'lg';
+  /** Called before the modal handles Escape. Return true when inner UI consumed it (e.g. a popover). */
+  onEscape?: () => boolean;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
 
   useEffect(() => {
     if (!open) return;
@@ -18,7 +22,11 @@ export function Modal({
     document.body.style.overflow = 'hidden';
     closeRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') { e.stopPropagation(); onCloseRef.current(); }
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      // Escape closes the innermost layer first: an open popover can consume it and keep the modal.
+      if (onEscapeRef.current?.()) { e.preventDefault(); e.stopPropagation(); return; }
+      e.stopPropagation();
+      onCloseRef.current();
     };
     window.addEventListener('keydown', onKey, true);
     return () => {

@@ -27,6 +27,7 @@
 ## 4. 设计规则参考
 
 - apps/web/src/styles/vendor/endfield/ 下的 endfield.css、contours、fx.js、tokens.json 来自会话环境提供的 endfield-ui skill；该 skill 说明其代码、模板、token 与规则可自由使用。本项目只借用设计规则与样式基础，未使用任何游戏官方图片、标志、字体或文案。
+- 五套强调色（谷地黄 / 武陵青 / 重燃赤 / 浸蓝 / 基石蓝）、动效分层与等高线氛围参考了 [ymh0000123/dsh-theme-endfield](https://github.com/ymh0000123/dsh-theme-endfield) 的配色与设计说明（该仓库原创代码为 MIT；未复制其 client.js/index.js、萨卡兹字体、图片、音频或其它第三方素材）。本项目使用自己的实现与既有 endfield-ui 素材。
 
 ## 5. 其他依赖
 

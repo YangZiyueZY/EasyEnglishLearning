@@ -166,6 +166,7 @@ export function removeUserProgressWord(db: DB, userId: number, wordId: number) {
     db.prepare('DELETE FROM anti_occurrences WHERE user_id = ? AND word_id = ?').run(userId, wordId);
     db.prepare('DELETE FROM anti_cycles WHERE user_id = ? AND word_id = ?').run(userId, wordId);
     db.prepare('DELETE FROM anti_day_answers WHERE user_id = ? AND word_id = ?').run(userId, wordId);
+    db.prepare('DELETE FROM user_word_marks WHERE user_id = ? AND word_id = ?').run(userId, wordId);
     const info = db.prepare('DELETE FROM user_words WHERE user_id = ? AND word_id = ?').run(userId, wordId);
     if (info.changes === 0) throw appError(404, 'PROGRESS_WORD_NOT_FOUND', '该用户的学习进度中没有这个单词');
   });

@@ -1,6 +1,6 @@
 import type {
-  AnswerResponse, AntiToday, Bank, Bootstrap, CalendarData, CreateSessionResponse, DailyReportResponse,
-  DictionaryResult, HeardResponse, HomeData, PrintData, ScreenResponse, SessionKind, SessionSnapshot,
+  AnswerResponse, AntiToday, Bank, Bootstrap, CalendarData, CreateSessionResponse, CompleteSessionResponse,
+  AiStudySnapshot, DictionaryResult, HeardResponse, HomeData, MarkedWordsResponse, MarkWordResponse, PrintData, QuickLookupResult, ScreenResponse, SessionKind, SessionSnapshot,
   Settings, AudioSourceChoice, SourceChoice, Accent, UndoResponse,
   AddCustomWordsResult, BatchDeleteWordsResult, CustomBankDetail, CustomBankExportFormat, CustomBankImportFormat,
   CustomBankInput, CustomBankPatch, CustomWord, CustomWordInput, CustomWordPatch, DeleteCustomBankResult,
@@ -92,6 +92,13 @@ export const api = {
     request<Bootstrap>('/api/auth/register', { method: 'POST', body: { username, password, inviteCode: inviteCode || undefined } }),
   logout: () => request<void>('/api/auth/logout', { method: 'POST' }),
   updateSettings: (patch: Partial<Settings>) => request<{ settings: Settings }>('/api/settings', { method: 'PATCH', body: patch }),
+  uploadFont: (fileName: string, dataBase64: string) =>
+    request<{ settings: Settings }>('/api/settings/font', { method: 'PUT', body: { fileName, dataBase64 } }),
+  deleteFont: () => request<{ settings: Settings }>('/api/settings/font', { method: 'DELETE' }),
+  async getFontFile(): Promise<Blob> {
+    const { blob } = await downloadFile('/api/settings/font/file');
+    return blob;
+  },
   getHome: (bankId: number) => request<HomeData>(`/api/banks/${bankId}/home`),
   getAntiToday: (bankId: number) => request<AntiToday>(`/api/anti/today?bankId=${bankId}`),
   getCalendar: (bankId: number, from: string, to: string) =>
@@ -108,20 +115,33 @@ export const api = {
   startTest: (id: number) => request<SessionSnapshot>(`/api/sessions/${id}/start-test`, { method: 'POST', body: {} }),
   answer: (id: number, wordId: number, result: 'known' | 'forgot') =>
     request<AnswerResponse>(`/api/sessions/${id}/answer`, { method: 'POST', body: { wordId, result } }),
-  complete: (id: number) => request<DailyReportResponse>(`/api/sessions/${id}/complete`, { method: 'POST', body: {} }),
+  complete: (id: number) => request<CompleteSessionResponse>(`/api/sessions/${id}/complete`, { method: 'POST', body: {} }),
+  markWord: (wordId: number, marked: boolean) =>
+    request<MarkWordResponse>(`/api/words/${wordId}/mark`, { method: 'PUT', body: { marked } }),
+  getMarkedWords: (bankId: number) =>
+    request<MarkedWordsResponse>(`/api/words/marked?bankId=${bankId}`),
+  getAiStudy: (bankId: number) => request<AiStudySnapshot>(`/api/ai-study?bankId=${bankId}`),
+  saveAiStudy: (bankId: number, rawText: string, providerId: string, model: string) =>
+    request<AiStudySnapshot>('/api/ai-study', { method: 'POST', body: { bankId, rawText, providerId, model } }),
+  generateAiStudy: (bankId: number) =>
+    request<AiStudySnapshot>('/api/ai-study/generate', { method: 'POST', body: { bankId } }),
   lookup: (word: string, source?: SourceChoice, accent?: Accent) => {
     const q = new URLSearchParams({ word });
     if (source) q.set('source', source);
     if (accent) q.set('accent', accent);
     return request<DictionaryResult>(`/api/dictionary/lookup?${q.toString()}`);
   },
+  quickLookup: (word: string) => {
+    const q = new URLSearchParams({ word });
+    return request<QuickLookupResult>(`/api/dictionary/quick?${q.toString()}`);
+  },
   getDailyWords: (bankId: number, date: string) => request<PrintData>(`/api/print/daily?bankId=${bankId}&date=${date}`),
   audioUrl: (word: string, source: AudioSourceChoice, accent: Accent) => {
     const q = new URLSearchParams({ word, source, accent });
     return `/api/dictionary/audio?${q.toString()}`;
   },
-  async downloadPdf(bankId: number, date: string, ipa: boolean): Promise<Blob> {
-    const q = new URLSearchParams({ bankId: String(bankId), date, ipa: ipa ? '1' : '0' });
+  async downloadPdf(bankId: number, date: string, ipa: boolean, accent: Accent = 'uk'): Promise<Blob> {
+    const q = new URLSearchParams({ bankId: String(bankId), date, ipa: ipa ? '1' : '0', accent });
     let res: Response;
     try {
       res = await fetch(`/api/print/pdf?${q.toString()}`, { headers: { 'X-Requested-With': 'easily-english' }, credentials: 'include' });

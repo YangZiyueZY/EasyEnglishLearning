@@ -9,11 +9,12 @@ const NAV = [
   { to: '/learn', eyebrow: 'LEARN', label: '学习', glyph: 'book' as const },
   { to: '/anti', eyebrow: 'ANTI-FORGET', label: '抗遗忘', glyph: 'clock' as const },
   { to: '/wordbooks', eyebrow: 'LIBRARY', label: '词库', glyph: 'library' as const },
+  { to: '/ai-study', eyebrow: 'AI STUDY', label: 'AI 助学', glyph: 'sparkles' as const },
   { to: '/profile', eyebrow: 'PROFILE', label: '个人主页', glyph: 'user' as const },
 ];
 
 export function MainLayout() {
-  const { user, settings, banks, updateSettings } = useAuth();
+  const { user, settings, banks, updateSettings, logout } = useAuth();
   const { site } = useSite();
   const toast = useToast();
   const navigate = useNavigate();
@@ -34,6 +35,12 @@ export function MainLayout() {
   async function toggleTheme() {
     try { await updateSettings({ theme: settings?.theme === 'dark' ? 'light' : 'dark' }); }
     catch (err) { toast(err instanceof Error ? err.message : '切换主题失败', 'warn'); }
+  }
+
+  async function handleLogout() {
+    try { await logout(); }
+    catch (err) { toast(err instanceof Error ? err.message : '退出登录失败，请重试', 'warn'); }
+    finally { navigate('/login', { replace: true }); }
   }
 
   return (
@@ -86,6 +93,9 @@ export function MainLayout() {
             <button type="button" className="icon-btn topbar__icon" onClick={() => void toggleTheme()} aria-label={settings?.theme === 'dark' ? '切换到浅色主题' : '切换到深色主题'} title="切换主题">
               <Glyph name={settings?.theme === 'dark' ? 'sun' : 'moon'} size={19} />
             </button>
+            <button type="button" className="icon-btn topbar__icon topbar__logout" onClick={() => void handleLogout()} aria-label="退出登录" title="退出登录">
+              <Glyph name="log-out" size={19} />
+            </button>
           </div>
         </div>
       </header>
@@ -109,7 +119,7 @@ export function MainLayout() {
         <Outlet />
       </main>
 
-      <nav className="mobile-tabs mobile-tabs--4" aria-label="移动端主导航">
+      <nav className="mobile-tabs mobile-tabs--5" aria-label="移动端主导航">
         {NAV.map((item) => (
           <NavLink key={item.to} to={item.to} className={({ isActive }) => `mobile-tabs__item ${isActive ? 'is-active' : ''}`}>
             <Glyph name={item.glyph} size={18} />

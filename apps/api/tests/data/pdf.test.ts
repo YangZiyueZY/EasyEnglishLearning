@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import * as cheerio from 'cheerio';
+import { chromium } from 'playwright-core';
 import {
+  GROUPS_PER_ROW,
   GROUPS_PER_PAGE,
+  GROUP_ROWS_PER_PAGE,
   WORDS_PER_GROUP,
   WORDS_PER_PAGE,
   buildDailyPdfHtml,
   formatIpa,
   paginateWords,
   renderDailyPdf,
+  resolveChromiumExecutable,
   type DailyPdfInput,
 } from '../../src/pdf/render.ts';
 import { inspectPdf, normalizePdfText } from './helpers/pdf-inspect.ts';
@@ -112,13 +116,15 @@ const SAMPLE_INPUT: DailyPdfInput = {
 };
 
 describe('PDF page grid helpers', () => {
-  it('exposes the 3-column x 8-row (24 groups / 120 words) A4 grid constants', () => {
+  it('exposes the 2-column x 8-row (16 groups / 80 words) A4 grid constants', () => {
     expect(WORDS_PER_GROUP).toBe(5);
-    expect(GROUPS_PER_PAGE).toBe(24);
-    expect(WORDS_PER_PAGE).toBe(120);
+    expect(GROUPS_PER_ROW).toBe(2);
+    expect(GROUP_ROWS_PER_PAGE).toBe(8);
+    expect(GROUPS_PER_PAGE).toBe(16);
+    expect(WORDS_PER_PAGE).toBe(80);
   });
 
-  it('paginates words into pages of up to 24 groups x 5 words preserving input order', () => {
+  it('paginates words into pages of up to 16 groups x 5 words preserving input order', () => {
     expect(paginateWords([])).toEqual([[]]);
     const words25 = makeWords().slice(0, 25);
     const onePage = paginateWords(words25);
@@ -137,32 +143,39 @@ describe('PDF page grid helpers', () => {
     const words127 = makeManyWords(127);
     const pages127 = paginateWords(words127);
     expect(pages127).toHaveLength(2);
-    expect(pages127[0]).toHaveLength(24);
-    expect(pages127[0][23]!.map((w) => w.headword)).toEqual(
-      words127.slice(115, 120).map((w) => w.headword),
+    expect(pages127[0]).toHaveLength(16);
+    expect(pages127[0][15]!.map((w) => w.headword)).toEqual(
+      words127.slice(75, 80).map((w) => w.headword),
     );
-    expect(pages127[1]).toHaveLength(2);
+    // 127 - 80 = 47 words on page 2 -> 9 full groups + one group with 2 words.
+    expect(pages127[1]).toHaveLength(10);
     expect(pages127[1][0]!.map((w) => w.headword)).toEqual(
-      words127.slice(120, 125).map((w) => w.headword),
+      words127.slice(80, 85).map((w) => w.headword),
     );
-    expect(pages127[1][1]!.map((w) => w.headword)).toEqual(
+    expect(pages127[1][9]!.map((w) => w.headword)).toEqual(
       words127.slice(125, 127).map((w) => w.headword),
     );
   });
 
-  it('formats optional IPA lines', () => {
+  it('formats a single IPA line for the chosen accent (UK by default)', () => {
     expect(formatIpa('ˈæpl', 'ˈæpl', false)).toBe('');
-    expect(formatIpa('ˈæpl', 'ˈæpl', true)).toBe('/ˈæpl/');
-    expect(formatIpa("ə'bændən", "ə'bænd(ə)n", true)).toBe(
-      "US /ə'bændən/ · UK /ə'bænd(ə)n/",
-    );
+    expect(formatIpa('ˈæpl', 'ˈæpl', true)).toBe('UK /ˈæpl/');
+    expect(formatIpa('ˈæpl', 'ˈæpl', true, 'us')).toBe('US /ˈæpl/');
+    expect(formatIpa("ə'bændən", "ə'bænd(ə)n", true)).toBe("UK /ə'bænd(ə)n/");
+    expect(formatIpa("ə'bændən", "ə'bænd(ə)n", true, 'uk')).toBe("UK /ə'bænd(ə)n/");
+    expect(formatIpa("ə'bændən", "ə'bænd(ə)n", true, 'us')).toBe("US /ə'bændən/");
+    // The chosen accent is missing -> fall back to the other one and label it.
     expect(formatIpa('ˈæpl', null, true)).toBe('US /ˈæpl/');
+    expect(formatIpa('ˈæpl', null, true, 'uk')).toBe('US /ˈæpl/');
     expect(formatIpa(null, 'briːð', true)).toBe('UK /briːð/');
+    expect(formatIpa(null, 'briːð', true, 'us')).toBe('UK /briːð/');
     expect(formatIpa(null, null, true)).toBe('');
-    expect(formatIpa('/already/', null, true)).toBe('US /already/');
+    expect(formatIpa(null, null, true, 'us')).toBe('');
+    expect(formatIpa('/already/', null, true, 'us')).toBe('US /already/');
+    expect(formatIpa('  /spaced/  ', null, true, 'us')).toBe('US /spaced/');
   });
 
-  it('produces compact 3-column group tables with fixed 5 rows, headers, footers and ordered rows in HTML', () => {
+  it('produces 2-column group tables with fixed 5 rows, enlarged type, headers, footers and ordered rows in HTML', () => {
     const html = buildDailyPdfHtml(SAMPLE_INPUT);
     const $ = cheerio.load(html);
     const pages = $('.page').toArray();
@@ -194,17 +207,29 @@ describe('PDF page grid helpers', () => {
     expect($(pages[0]).find('.footer-right').text()).toBe('1 / 1');
 
     const firstRow = $(pages[0]).find('.row').first();
-    expect(firstRow.find('.ipa').text()).toBe('/ˈæpl/');
+    expect(firstRow.find('.ipa').text()).toBe('UK /ˈæpl/');
     expect(firstRow.find('.pos').text()).toBe('n');
     expect(firstRow.find('.zh').text()).toBe('n 苹果；苹果树');
     const secondRow = $(pages[0]).find('.row').eq(1);
-    expect(secondRow.find('.ipa').text()).toBe("US /ə'bændən/ · UK /ə'bænd(ə)n/");
+    expect(secondRow.find('.ipa').text()).toBe("UK /ə'bænd(ə)n/");
+    const thirdRow = $(pages[0]).find('.row').eq(2);
+    expect(thirdRow.find('.ipa').text()).toBe('US /ˈwɜːd/');
+    // Default UK output never prints both accents side by side.
+    expect(html).not.toContain("· UK");
+    expect(html).not.toContain("US /ə'bændən/");
     const seventhRow = $(pages[0]).find('.row').eq(6);
     expect(seventhRow.find('.pos')).toHaveLength(0);
     expect(seventhRow.find('.zh').text()).toBe('努力；成就');
 
     // grid CSS + two-line clamp + pure black/white thin line styling, no yellow
-    expect(html).toContain('grid-template-columns: repeat(3, minmax(0, 1fr))');
+    expect(html).toContain('grid-template-columns: repeat(2, minmax(0, 1fr))');
+    expect(html).not.toContain('repeat(3, minmax(0, 1fr))');
+    expect(html).toContain('grid-auto-rows: 31.9mm');
+    // wider cards carry larger English / IPA / pos / Chinese type than the 3-column layout
+    expect(html).toContain('font-size: 9.5pt');
+    expect(html).toContain('font-size: 6.3pt');
+    expect(html).toContain('font-size: 7.8pt');
+    expect(html).toContain('font-size: 7pt');
     expect(html).toContain('-webkit-line-clamp: 2');
     expect(html.toLowerCase()).not.toContain('yellow');
     const colors = new Set(
@@ -215,6 +240,41 @@ describe('PDF page grid helpers', () => {
     }
     expect(html).not.toContain('rgb(');
     expect(html).toContain('@page { size: A4 portrait; margin: 0; }');
+  });
+
+  it('prints only the selected accent and labels the fallback accent', () => {
+    const usHtml = buildDailyPdfHtml({ ...SAMPLE_INPUT, accent: 'us' });
+    const us$ = cheerio.load(usHtml);
+    const usIpas = us$('.row:not(.row--blank) .ipa')
+      .map((_i, el) => us$(el).text())
+      .get();
+    expect(usIpas).toHaveLength(HEADWORDS.length);
+    expect(usIpas.slice(0, 4)).toEqual([
+      'US /ˈæpl/',
+      "US /ə'bændən/",
+      'US /ˈwɜːd/',
+      'US /ˈwɜːd/',
+    ]);
+    expect(usIpas.slice(4).every((text) => text === 'US /ˈwɜːd/')).toBe(true);
+    expect(usIpas.every((text) => !text.includes('·'))).toBe(true);
+    expect(usHtml).not.toContain("UK /ə'bænd(ə)n/");
+
+    const ukHtml = buildDailyPdfHtml({ ...SAMPLE_INPUT, accent: 'uk' });
+    const uk$ = cheerio.load(ukHtml);
+    const ukIpas = uk$('.row:not(.row--blank) .ipa')
+      .map((_i, el) => uk$(el).text())
+      .get();
+    expect(ukIpas.slice(0, 4)).toEqual([
+      'UK /ˈæpl/',
+      "UK /ə'bænd(ə)n/",
+      'US /ˈwɜːd/',
+      'UK /briːð/',
+    ]);
+    // Word index 2 has no UK pronunciation: the US fallback is labelled US.
+    expect(ukIpas).toHaveLength(HEADWORDS.length);
+    expect(ukIpas.every((text) => !text.includes('·'))).toBe(true);
+    expect(ukHtml).not.toContain("US /ə'bændən/");
+    expect(ukHtml).not.toContain("UK /ˈwɜːd/");
   });
 
   it('omits IPA markup and escapes untrusted text when includeIpa is false', () => {
@@ -241,11 +301,77 @@ describe('PDF page grid helpers', () => {
     expect($('.hw').text()).toBe('a<b>&"c"');
     expect($('.meaning').text()).toBe('<script>alert(1)</script>');
   });
+
+  it('fits a full 80-word page with long headwords and two-line entries without clipping or overflow', async () => {
+    const executablePath = resolveChromiumExecutable();
+    expect(executablePath).toBeTruthy();
+    const longWords: DailyPdfInput['words'] = [
+      {
+        headword: 'straightforward',
+        phoneticUs: ",stret'fɔrwɚd",
+        phoneticUk: "streɪt'fɔːwəd",
+        meaningZh: '简单的；坦率的；明确的；径直的；直截了当地；坦率地',
+        pos: 'adj/adv',
+      },
+      {
+        headword: 'internationalization',
+        phoneticUs: 'ˌɪntəˌnæʃnəlaɪˈzeɪʃn',
+        phoneticUk: 'ˌɪntəˌnæʃnəlaɪˈzeɪʃn',
+        meaningZh: '国际化',
+        pos: 'n',
+      },
+      {
+        headword: 'electroencephalogram',
+        phoneticUs: 'ɪˌlektroʊɪnˈsefələɡræm',
+        phoneticUk: 'ɪˌlektrəʊɪnˈsefələɡræm',
+        meaningZh: '脑电图；脑动电流图',
+        pos: 'n',
+      },
+    ];
+    const words: DailyPdfInput['words'] = Array.from({ length: WORDS_PER_PAGE }, (_unused, index) => {
+      if (index < longWords.length) return longWords[index]!;
+      const base = SAMPLE_INPUT.words[index % 27]!;
+      return { ...base, headword: index < 27 ? base.headword : `${base.headword}-${index}` };
+    });
+    const html = buildDailyPdfHtml({ ...SAMPLE_INPUT, words });
+    const browser = await chromium.launch({ executablePath: executablePath!, headless: true, args: ['--no-sandbox', '--disable-gpu'] });
+    try {
+      const page = await browser.newPage();
+      await page.setContent(html, { waitUntil: 'load' });
+      await page.evaluate(() => document.fonts.ready.then(() => true));
+      const metrics = await page.evaluate(`(() => {
+        const qa = (selector) => Array.from(document.querySelectorAll(selector));
+        return {
+          pages: qa('.page').map((el) => ({ overflow: el.scrollHeight > el.clientHeight + 1, h: el.clientHeight })),
+          groups: qa('.groups').map((el) => el.scrollHeight > el.clientHeight + 1),
+          rows: qa('.row:not(.row--blank)').map((el) => el.scrollHeight > el.clientHeight + 1),
+          hwClipped: qa('.hw').filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent),
+          enClipped: qa('.en').filter((el) => el.scrollHeight > el.clientHeight + 1).length
+        };
+      })()`) as {
+        pages: Array<{ overflow: boolean; h: number }>;
+        groups: boolean[];
+        rows: boolean[];
+        hwClipped: string[];
+        enClipped: number;
+      };
+      expect(metrics.pages).toHaveLength(1);
+      expect(metrics.pages[0]!.overflow).toBe(false);
+      expect(metrics.groups).toEqual([false]);
+      expect(metrics.rows.every((overflow) => !overflow)).toBe(true);
+      expect(metrics.hwClipped).toEqual([]);
+      expect(metrics.enClipped).toBe(0);
+      const text = await page.evaluate(() => document.body.textContent ?? '');
+      for (const word of longWords) expect(text).toContain(word.headword);
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
 });
 
 describe('renderDailyPdf (Chromium)', () => {
   it(
-    'renders an A4 portrait PDF with 3-column group tables, carries words to page 2, and embeds text',
+    'renders an A4 portrait PDF with 2-column group tables, carries 80 words per page to page 2, and embeds text',
     async () => {
       const input = { ...SAMPLE_INPUT, words: makeManyWords(127) };
       const pdf = await renderDailyPdf(input);
@@ -278,16 +404,21 @@ describe('renderDailyPdf (Chromium)', () => {
       expect(page1).toContain('1 / 2');
       expect(page2).toContain('2 / 2');
 
-      // page 1 contains the first 120 words; page 2 carries the remaining 7
+      // page 1 contains the first 80 words; page 2 carries the remaining 47
       for (const headword of input.words.slice(0, 27)) {
         expect(page1).toContain(headword.headword);
       }
-      const page2Headwords = input.words.slice(120).map((word) => word.headword);
-      expect(page2Headwords).toEqual(['kitchen-120', 'language-121', 'mountain-122', 'neighbour-123', 'ordinary-124', 'pleasure-125', 'quality-126']);
+      // index 79 (last word on page 1) -> base word 79 % 27 = 25 (zebra); index 80 -> 26 (zoo).
+      expect(page1).toContain('zebra-79');
+      expect(page1).not.toContain('zoo-80');
+      const page2Headwords = input.words.slice(80).map((word) => word.headword);
+      expect(page2Headwords.slice(0, 5)).toEqual(['zoo-80', 'apple-81', 'abandon-82', 'although-83', 'breathe-84']);
+      expect(page2Headwords).toHaveLength(47);
       for (const headword of page2Headwords) {
         expect(page2).toContain(headword);
         expect(page1).not.toContain(headword);
       }
+      expect(page2).toContain('quality-126');
 
       // Chinese meanings and IPA (small font) are embedded and readable
       expect(page1).toContain('苹果');
@@ -326,6 +457,27 @@ describe('renderDailyPdf (Chromium)', () => {
       expect(text.replace(/\s+/g, '')).toContain('第1/1页');
       expect(text).toContain('1 / 1');
       expect(text).not.toContain('zebra');
+    },
+    180_000,
+  );
+
+  it(
+    'renders only the selected accent (default UK; US on request) into PDF text',
+    async () => {
+      const words = makeWords().slice(0, 4);
+      const ukPdf = await renderDailyPdf({ ...SAMPLE_INPUT, words });
+      const ukText = normalizePdfText(inspectPdf(ukPdf).pages[0]).replace(/\s+/g, ' ');
+      expect(ukText).toContain("UK /ə'bænd(ə)n/");
+      expect(ukText).not.toContain("US /ə'bændən/");
+      expect(ukText).toContain('UK /ˈæpl/');
+      // Word index 2 has no UK pronunciation: the fallback is labelled US.
+      expect(ukText).toContain('US /ˈwɜːd/');
+
+      const usPdf = await renderDailyPdf({ ...SAMPLE_INPUT, accent: 'us', words });
+      const usText = normalizePdfText(inspectPdf(usPdf).pages[0]).replace(/\s+/g, ' ');
+      expect(usText).toContain("US /ə'bændən/");
+      expect(usText).not.toContain("UK /ə'bænd(ə)n/");
+      expect(usText).toContain('US /ˈæpl/');
     },
     180_000,
   );

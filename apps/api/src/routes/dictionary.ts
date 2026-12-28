@@ -4,7 +4,7 @@ import type { AppContext } from '../lib/context.ts';
 import { appError } from '../lib/errors.ts';
 import { requireUser } from '../auth/guard.ts';
 import { ensureSettings } from '../services/users.ts';
-import { lookupWord } from '../services/dictionary.ts';
+import { lookupWord, quickLookup } from '../services/dictionary.ts';
 import { fetchAudio, type Accent, type AudioSourceChoice, type SourceChoice } from '../providers/dictionary.ts';
 
 const lookupSourceSchema = z.enum(['auto', 'iciba', 'baidu', 'youdao']);
@@ -55,6 +55,19 @@ export function registerDictionaryRoutes(app: FastifyInstance, ctx: AppContext):
       lookupSourceSchema,
     );
     return lookupWord(ctx.db, word, source, accent, nowIso);
+  });
+
+  // Example-sentence quick lookup: exact match, conservative lemma fallback, and mark metadata.
+  app.get('/api/dictionary/quick', async (req) => {
+    const user = requireUser(req, ctx);
+    const nowIso = ctx.now().toISOString();
+    const settings = ensureSettings(ctx.db, user.id, nowIso);
+    const { word, source, accent } = parseDictionaryQuery<SourceChoice>(
+      req,
+      { source: settings.explain_source, accent: settings.accent },
+      lookupSourceSchema,
+    );
+    return quickLookup(ctx.db, user.id, word, source, accent, settings.current_bank_id, nowIso);
   });
 
   app.get('/api/dictionary/audio', async (req, reply) => {

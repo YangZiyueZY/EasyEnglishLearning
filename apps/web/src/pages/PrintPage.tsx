@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { api, ApiError } from '../api/client';
-import type { PrintData, PrintWord } from '../api/types';
+import type { Accent, PrintData, PrintWord } from '../api/types';
 import { useToast } from '../components/Toast';
 import { Glyph } from '../components/Glyph';
 import { DatePicker } from '../components/DatePicker';
@@ -16,10 +16,43 @@ function chunk<T>(arr: T[], size: number): T[][] {
 const SHEET_WIDTH = 793.7;   // 210mm @ 96dpi
 const SHEET_HEIGHT = 1122.52; // 297mm @ 96dpi
 const WORDS_PER_GROUP = 5;
-const GROUPS_PER_PAGE = 24; // 3 groups per row x 8 rows
+const GROUPS_PER_ROW = 2;
+const GROUP_ROWS_PER_PAGE = 8;
+const GROUPS_PER_PAGE = GROUPS_PER_ROW * GROUP_ROWS_PER_PAGE; // 16 groups per page
+const WORDS_PER_PAGE = WORDS_PER_GROUP * GROUPS_PER_PAGE; // 80 words per page
 
-function PrintSheet({ bankTitle, date, includeIpa, groups, page, pageCount }: {
-  bankTitle: string; date: string; includeIpa: boolean; groups: PrintWord[][]; page: number; pageCount: number;
+/** Accent options in display order; UK is the default and listed first. */
+const ACCENT_OPTIONS: Array<{ value: Accent; label: string; en: string }> = [
+  { value: 'uk', label: '英音', en: 'UK' },
+  { value: 'us', label: '美音', en: 'US' },
+];
+
+function normalizeAccent(value: string | null): Accent {
+  return value === 'us' ? 'us' : 'uk';
+}
+
+/**
+ * Same IPA text as the backend PDF: only the chosen accent (UK by default),
+ * falling back to the other one and labelling the accent actually shown.
+ */
+function formatIpa(w: PrintWord, includeIpa: boolean, accent: Accent): string {
+  if (!includeIpa) return '';
+  const wrap = (v: string) => (v.startsWith('/') && v.endsWith('/') && v.length > 1 ? v : '/' + v + '/');
+  const clean = (v: string | null) => (v ?? '').replace(/\s+/g, ' ').trim();
+  const us = clean(w.phoneticUs);
+  const uk = clean(w.phoneticUk);
+  if (accent === 'us') {
+    if (us) return 'US ' + wrap(us);
+    if (uk) return 'UK ' + wrap(uk);
+    return '';
+  }
+  if (uk) return 'UK ' + wrap(uk);
+  if (us) return 'US ' + wrap(us);
+  return '';
+}
+
+function PrintSheet({ bankTitle, date, includeIpa, accent, groups, page, pageCount }: {
+  bankTitle: string; date: string; includeIpa: boolean; accent: Accent; groups: PrintWord[][]; page: number; pageCount: number;
 }) {
   return (
     <article className="print-sheet" aria-label={'打印预览：第 ' + (page + 1) + ' 页'}>
@@ -30,7 +63,7 @@ function PrintSheet({ bankTitle, date, includeIpa, groups, page, pageCount }: {
         </div>
         <div className="print-sheet__meta">
           <span>{date}</span>
-          <span>{includeIpa ? '含音标' : '不含音标'}</span>
+          <span>{includeIpa ? '含音标 · ' + (accent === 'us' ? '美音' : '英音') : '不含音标'}</span>
           <span>第 {page + 1} / {pageCount} 页</span>
         </div>
       </header>
@@ -40,14 +73,14 @@ function PrintSheet({ bankTitle, date, includeIpa, groups, page, pageCount }: {
             <section key={gi} className="print-group" aria-label={'第 ' + (page * GROUPS_PER_PAGE + gi + 1) + ' 组'}>
               {Array.from({ length: WORDS_PER_GROUP }, (_, ri) => {
                 const w = group[ri];
-                const ipa = w ? (w.phoneticUs || w.phoneticUk) : null;
+                const ipa = w ? formatIpa(w, includeIpa, accent) : '';
                 return (
                   <div key={ri} className={'print-row' + (w ? '' : ' print-row--blank')}>
                     <div className="print-row__en">
                       {w ? (
                         <>
                           <span className="print-headword">{w.headword}</span>
-                          {includeIpa && ipa && <span className="print-ipa">/{ipa}/</span>}
+                          {ipa && <span className="print-ipa">{ipa}</span>}
                         </>
                       ) : <span>&nbsp;</span>}
                     </div>
@@ -77,6 +110,7 @@ export function PrintPage() {
   const [bankTitle, setBankTitle] = useState('');
   const [date, setDate] = useState(params.get('date') ?? '');
   const [includeIpa, setIncludeIpa] = useState(params.get('ipa') !== '0');
+  const [accent, setAccent] = useState<Accent>(() => normalizeAccent(params.get('accent')));
   const [data, setData] = useState<PrintData | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,8 +145,9 @@ export function PrintPage() {
     const next = new URLSearchParams();
     if (date) next.set('date', date);
     next.set('ipa', includeIpa ? '1' : '0');
+    next.set('accent', accent);
     setParams(next, { replace: true });
-  }, [date, includeIpa, setParams]);
+  }, [date, includeIpa, accent, setParams]);
 
   const words = data?.words ?? [];
   const groups = useMemo(() => chunk(words, WORDS_PER_GROUP), [words]);
@@ -139,7 +174,7 @@ export function PrintPage() {
     if (!bankId || !date || words.length === 0 || exporting) return;
     setExporting(true);
     try {
-      const blob = await api.downloadPdf(bankId, date, includeIpa);
+      const blob = await api.downloadPdf(bankId, date, includeIpa, accent);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -165,7 +200,7 @@ export function PrintPage() {
         <div>
           <div className="eyebrow">// PRINT & EXPORT</div>
           <h1 className="page-heading__title">打印单词</h1>
-          <p className="page-heading__desc">按首次听音日归档的正在学习词。A4 纵向，每行 3 组 × 每组 5 词，左英文右中文；每页最多 24 组 / 120 词。可直接下载 PDF，也可用浏览器打印。</p>
+          <p className="page-heading__desc">按首次听音日归档的正在学习词。A4 纵向，每行 {GROUPS_PER_ROW} 组 × 每组 {WORDS_PER_GROUP} 词，左英文右中文；每页最多 {GROUPS_PER_PAGE} 组 / {WORDS_PER_PAGE} 词。可直接下载 PDF，也可用浏览器打印。</p>
         </div>
         <button type="button" className="btn btn--ghost" onClick={() => navigate('/profile')}><Glyph name="arrow-left" size={16} /> 返回个人主页</button>
       </header>
@@ -186,6 +221,24 @@ export function PrintPage() {
             <input type="checkbox" checked={includeIpa} onChange={(e) => setIncludeIpa(e.target.checked)} />
             <span>在英文旁显示音标 <em>IPA</em></span>
           </label>
+          <div className="field print-accent">
+            <span id="print-accent-label" className="field__label">音标口音 <em>ACCENT</em></span>
+            <div className="print-accent__options" role="radiogroup" aria-labelledby="print-accent-label">
+              {ACCENT_OPTIONS.map((option) => (
+                <label key={option.value} className="print-accent__option">
+                  <input
+                    type="radio"
+                    name="print-accent"
+                    value={option.value}
+                    checked={accent === option.value}
+                    disabled={!includeIpa}
+                    onChange={() => setAccent(option.value)}
+                  />
+                  <span>{option.label} <em>{option.en}</em></span>
+                </label>
+              ))}
+            </div>
+          </div>
         </div>
         <div className="print-controls__summary">
           <div><span className="eyebrow">WORDS</span><strong>{loading ? '…' : words.length}</strong></div>
@@ -224,6 +277,7 @@ export function PrintPage() {
                   bankTitle={bankTitle}
                   date={date}
                   includeIpa={includeIpa}
+                  accent={accent}
                   groups={pageGroups}
                   page={p}
                   pageCount={pages.length}

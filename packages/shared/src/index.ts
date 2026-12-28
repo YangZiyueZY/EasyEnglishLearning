@@ -10,3 +10,5 @@ export type {
 } from './domain/sampling.ts';
 export { MAX_HEADWORD_LENGTH, isValidHeadword, normalizeHeadword, parseWordInputText } from './domain/wordInput.ts';
 export type { ParsedWordInput } from './domain/wordInput.ts';
+export { AI_STUDY_OPTION_COUNT, AI_STUDY_QUESTION_COUNT, buildAiStudyPrompt } from './domain/aiStudy.ts';
+export type { AiStudyTargetWord } from './domain/aiStudy.ts';
