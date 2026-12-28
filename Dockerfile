@@ -60,7 +60,7 @@ ENV NODE_ENV=production \
     CHROMIUM_PATH=/usr/bin/chromium \
     AUTO_SEED=true \
     PDF_WARMUP=false \
-    PDF_BROWSER_IDLE_MS=300000 \
+    PDF_BROWSER_IDLE_MS=600000 \
     PDF_MAX_QUEUE=8 \
     NODE_OPTIONS="--max-old-space-size=384 --expose-gc"
 

@@ -274,7 +274,7 @@ export function PrintPage() {
         <div className="print-controls__actions">
           <button type="button" className="btn btn--secondary" onClick={() => window.print()} disabled={loading || words.length === 0}><Glyph name="printer" size={17} /> 浏览器打印</button>
           <button type="button" className="btn btn--primary btn--lg" onClick={() => void exportPdf()} disabled={loading || words.length === 0 || exporting}>
-            {exporting ? '正在生成…' : '导出 PDF'} <Glyph name="download" size={18} />
+            {exporting ? '正在生成（首次约需几秒）…' : '导出 PDF'} <Glyph name="download" size={18} />
           </button>
         </div>
       </section>

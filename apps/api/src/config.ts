@@ -40,7 +40,7 @@ export const config = {
   wordbookDownloadTimeoutMs: Number(env('WORD_BOOK_DOWNLOAD_TIMEOUT_MS', '30000')),
   // PDF lifecycle: keep Chromium lazy and reclaim it when idle to save standby RAM.
   pdfWarmup: env('PDF_WARMUP', 'false') === 'true',
-  pdfBrowserIdleMs: Number(env('PDF_BROWSER_IDLE_MS', '300000')),
+  pdfBrowserIdleMs: Number(env('PDF_BROWSER_IDLE_MS', '600000')),
   pdfMaxQueue: Number(env('PDF_MAX_QUEUE', '8')),
   pdfWorkerIsolation: env('PDF_WORKER_ISOLATION', 'true') !== 'false',
   // Wordbook import safety limits (existing largest source book is ~5.1 MiB).
