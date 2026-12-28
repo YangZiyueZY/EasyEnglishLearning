@@ -94,6 +94,7 @@ const originalConfig = {
   pdfWarmup: config.pdfWarmup,
   pdfBrowserIdleMs: config.pdfBrowserIdleMs,
   pdfMaxQueue: config.pdfMaxQueue,
+  pdfWorkerIsolation: config.pdfWorkerIsolation,
   chromiumPath: config.chromiumPath,
 };
 
@@ -105,6 +106,7 @@ describe('PDF browser lifecycle (mocked playwright)', () => {
     config.pdfWarmup = false;
     config.pdfBrowserIdleMs = 1000;
     config.pdfMaxQueue = 8;
+    config.pdfWorkerIsolation = false;
     config.chromiumPath = '/bin/true';
   });
 
@@ -116,6 +118,7 @@ describe('PDF browser lifecycle (mocked playwright)', () => {
     config.pdfWarmup = originalConfig.pdfWarmup;
     config.pdfBrowserIdleMs = originalConfig.pdfBrowserIdleMs;
     config.pdfMaxQueue = originalConfig.pdfMaxQueue;
+    config.pdfWorkerIsolation = originalConfig.pdfWorkerIsolation;
     config.chromiumPath = originalConfig.chromiumPath;
   });
 

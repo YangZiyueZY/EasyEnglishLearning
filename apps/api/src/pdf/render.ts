@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Browser, Page } from 'playwright-core';
 import { config } from '../config.ts';
+import * as pdfWorker from './workerPool.ts';
 
 export interface DailyPdfInput {
   bankTitle: string;
@@ -469,6 +470,10 @@ export function getPdfRuntimeStats(): {
   closing: boolean;
   shutdownRequested: boolean;
 } {
+  if (config.pdfWorkerIsolation) {
+    const st = pdfWorker.getPdfWorkerStats();
+    return { ...st, hasPage: st.hasBrowser, launching: false, shutdownRequested };
+  }
   return {
     hasBrowser: cachedBrowser !== null,
     hasPage: cachedPage !== null,
@@ -604,6 +609,7 @@ function sanitizeWarmupError(error: unknown): string {
 /** Launch Chromium ahead of the first PDF request (only when explicitly enabled). */
 export async function warmUpPdf(): Promise<boolean> {
   if (config.isTest || !config.pdfWarmup) return false;
+  if (config.pdfWorkerIsolation) return pdfWorker.warmUpPdfWorker();
   try {
     await enqueuePdf(async () => {
       const page = await getPdfPage();
@@ -624,6 +630,10 @@ export async function warmUpPdf(): Promise<boolean> {
  * during process shutdown to refuse any future launches.
  */
 export function closePdfBrowser(options: { permanent?: boolean } = {}): Promise<void> {
+  if (config.pdfWorkerIsolation) {
+    if (options.permanent) shutdownRequested = true;
+    return pdfWorker.closePdfWorker(options);
+  }
   if (options.permanent) shutdownRequested = true;
   clearIdleTimer();
   generation += 1;
@@ -779,6 +789,15 @@ async function renderWithFreshBrowser(html: string): Promise<Buffer> {
  */
 export async function renderDailyPdf(input: DailyPdfInput, options: PdfRenderOptions = {}): Promise<Buffer> {
   try {
+    if (config.pdfWorkerIsolation) {
+      try {
+        return await pdfWorker.renderPdfInWorker(input, options.signal);
+      } catch (err) {
+        if (pdfWorker.isWorkerBusyError(err)) throw new PdfBusyError();
+        if (pdfWorker.isWorkerCancelledError(err)) throw new PdfCancelledError();
+        throw err;
+      }
+    }
     if (config.isTest) {
       if (options.signal?.aborted) throw new PdfCancelledError();
       const html = buildDailyPdfHtml(input);

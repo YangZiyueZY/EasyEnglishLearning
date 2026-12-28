@@ -42,6 +42,7 @@ export const config = {
   pdfWarmup: env('PDF_WARMUP', 'false') === 'true',
   pdfBrowserIdleMs: Number(env('PDF_BROWSER_IDLE_MS', '300000')),
   pdfMaxQueue: Number(env('PDF_MAX_QUEUE', '8')),
+  pdfWorkerIsolation: env('PDF_WORKER_ISOLATION', 'true') !== 'false',
   // Wordbook import safety limits (existing largest source book is ~5.1 MiB).
   wordbookMaxZipBytes: Number(env('WORDBOOK_MAX_ZIP_BYTES', String(32 * 1024 * 1024))),
   wordbookMaxUncompressedBytes: Number(env('WORDBOOK_MAX_UNCOMPRESSED_BYTES', String(96 * 1024 * 1024))),

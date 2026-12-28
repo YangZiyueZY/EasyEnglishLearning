@@ -140,6 +140,7 @@ scripts/docker-smoke.sh --image easily-english:local --username <用户> --passw
 | `AUTO_SEED` | Docker 入口是否在数据库缺失时自动初始化，默认 `true` |
 | `WORD_BOOK_MANIFEST_URL` / `WORD_BOOK_RAW_BASE` | 官方词库 manifest 与 zip 下载地址，可指向内网镜像 |
 | `WORD_BOOK_MANIFEST_TTL_MS` / `WORD_BOOK_DOWNLOAD_TIMEOUT_MS` | manifest 缓存时间与下载超时 |
+| `PDF_WORKER_ISOLATION` | PDF 是否在独立 worker 子进程中渲染，默认 `true`：空闲回收后整个 worker 连同 Chromium 退出，主服务进程无残留内存增长；设为 `false` 可切回单进程内复用浏览器 |
 | `PDF_WARMUP` | 是否在服务启动时提前启动并预热 Chromium，默认 `false`（按需懒启动）。设为 `true` 且 `PDF_BROWSER_IDLE_MS=0` 可恢复旧的“常驻预热”行为（首份 PDF 更快，但 Chromium 常驻占用额外内存） |
 | `PDF_BROWSER_IDLE_MS` | PDF 浏览器空闲自动关闭时间（毫秒），默认 `300000`（5 分钟）；设为 `0` 表示不自动关闭（常驻） |
 | `PDF_MAX_QUEUE` | 同时排队等待渲染的 PDF 请求上限，默认 `8` |
