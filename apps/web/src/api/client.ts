@@ -37,27 +37,59 @@ async function parseError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, 'HTTP_ERROR', res.status === 0 ? '网络连接失败' : '请求失败，请稍后重试');
 }
 
-async function request<T>(path: string, options: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+/** Default request timeout (ms). Individual callers can override or pass <=0 / Infinity to disable. */
+export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
+
+export interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
   if (MUTATING.has(method)) headers['X-Requested-With'] = 'easily-english';
-  let res: Response;
+
+  const timeoutMs = options.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
+  const controller = new AbortController();
+  const callerSignal = options.signal;
+  let timedOut = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const onCallerAbort = () => controller.abort(callerSignal?.reason);
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort(callerSignal.reason);
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+  if (Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
+  }
+
   try {
-    res = await fetch(path, {
+    const res = await fetch(path, {
       method,
       headers,
       credentials: 'include',
       body: options.body === undefined ? undefined : JSON.stringify(options.body),
-      signal: options.signal,
+      signal: controller.signal,
     });
+    if (res.status === 204) return undefined as T;
+    if (!res.ok) throw await parseError(res);
+    return (await res.json()) as T;
   } catch (e) {
-    if ((e as Error).name === 'AbortError') throw e;
+    if (timedOut) throw new ApiError(0, 'REQUEST_TIMEOUT', '请求超时，请稍后重试');
+    if (e instanceof ApiError || (e as Error | undefined)?.name === 'AbortError') throw e;
     throw new ApiError(0, 'NETWORK_ERROR', '网络连接失败，请检查后端服务是否已启动');
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    callerSignal?.removeEventListener('abort', onCallerAbort);
   }
-  if (res.status === 204) return undefined as T;
-  if (!res.ok) throw await parseError(res);
-  return (await res.json()) as T;
 }
 
 /** 解析 Content-Disposition 里的文件名（支持 RFC 5987 filename*）。 */

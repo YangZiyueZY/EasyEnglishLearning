@@ -1,18 +1,28 @@
-import { useState, type MouseEvent } from 'react';
+import { memo, useState, type MouseEvent } from 'react';
 import { useAuth } from '../auth/AuthContext';
 import { playWordAudio, PlaybackCancelledError } from '../lib/audio';
+import type { Accent, AudioSourceChoice } from '../api/types';
 import { Glyph } from './Glyph';
 import { useToast } from './Toast';
 
-/** Shared pronunciation button used by word cards, dictionary dialogs and example lookups. */
-export function WordAudioButton({ word, accent, size = 18, className = '', ariaLabel }: {
+export interface WordAudioButtonProps {
   word: string;
   accent?: 'us' | 'uk';
   size?: number;
   className?: string;
   ariaLabel?: string;
-}) {
-  const { settings } = useAuth();
+}
+
+interface InnerProps extends WordAudioButtonProps {
+  audioSource: AudioSourceChoice;
+  defaultAccent: Accent;
+}
+
+/**
+ * Memoized button subtree: unrelated auth updates (fontLoading / fontError / banks) re-render
+ * only the thin wrapper, never the icon or the audio state.
+ */
+const WordAudioButtonInner = memo(function WordAudioButtonInner({ word, accent, size = 18, className = '', ariaLabel, audioSource, defaultAccent }: InnerProps) {
   const toast = useToast();
   const [loading, setLoading] = useState(false);
 
@@ -23,8 +33,8 @@ export function WordAudioButton({ word, accent, size = 18, className = '', ariaL
     setLoading(true);
     try {
       await playWordAudio(word, {
-        audioSource: settings?.audioSource ?? 'auto',
-        accent: accent ?? settings?.accent ?? 'us',
+        audioSource,
+        accent: accent ?? defaultAccent,
       });
     } catch (err) {
       if (!(err instanceof PlaybackCancelledError)) {
@@ -47,4 +57,16 @@ export function WordAudioButton({ word, accent, size = 18, className = '', ariaL
       <Glyph name="volume" size={size} />
     </button>
   );
-}
+});
+
+/** Shared pronunciation button used by word cards, dictionary dialogs and example lookups. */
+export const WordAudioButton = memo(function WordAudioButton(props: WordAudioButtonProps) {
+  const { settings } = useAuth();
+  return (
+    <WordAudioButtonInner
+      {...props}
+      audioSource={settings?.audioSource ?? 'auto'}
+      defaultAccent={settings?.accent ?? 'us'}
+    />
+  );
+});

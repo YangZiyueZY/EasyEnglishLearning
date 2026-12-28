@@ -16,9 +16,27 @@
    short mechanical motion; no rounded corners, no soft shadows, no color washes.
    ========================================================================== */
 
+/* Latin-only Saira variable subset (latin.css is not shipped by @fontsource-variable/saira).
+   CJK and IPA characters intentionally fall through to system / IPA stacks below. */
+@font-face {
+  font-family: 'Saira Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('@fontsource-variable/saira/files/saira-latin-wght-normal.woff2') format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
 /* ---------- 1. tokens: paper / ink (light) + 谷地黄 (default accent) ---------- */
 :root {
   color-scheme: light;
+
+  /* unified font stacks: Saira for Latin/headings, system CJK sans, dedicated IPA fallbacks */
+  --font-ui: 'Saira Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
+  --font-text: 'Saira Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
+  --font-ipa: 'Lucida Sans Unicode', 'DejaVu Sans', 'Charis SIL', 'Doulos SIL', 'Segoe UI', 'PingFang SC', system-ui, sans-serif;
+  --ef-font-ui: var(--font-ui);
+  --ef-font-text: var(--font-text);
 
   /* neutral: warm cream paper, ink near-black with a green cast */
   --paper: #e8e8e2;
@@ -326,7 +344,6 @@ input, textarea, [contenteditable='true'] { caret-color: var(--caret); }
   background-position: right -2vmax top -4vmax, left -4vmax bottom -8vmax;
   background-size: 78vmax auto, 62vmax auto;
   opacity: var(--contour-alpha);
-  will-change: transform;
 }
 :root[data-theme='dark'] :is(.app-shell, .login-page, .admin-shell, .admin-login-page, .boot-screen, .session-page, .maintenance-page)::before {
   filter: invert(1);
@@ -400,17 +417,25 @@ input, textarea, [contenteditable='true'] { caret-color: var(--caret); }
   :root:not([data-motion='off']) :is(.page, .session-page, .admin-page) > :nth-child(4) { animation-delay: calc(var(--motion-stagger) * 3); }
   :root:not([data-motion='off']) :is(.page, .session-page, .admin-page) > :nth-child(5) { animation-delay: calc(var(--motion-stagger) * 4); }
   :root:not([data-motion='off']) :is(.page, .session-page, .admin-page) > :nth-child(n+6) { animation-delay: calc(var(--motion-stagger) * 5); }
-  /* signal sweep on active navigation, progress and selected controls */
+  /* signal sweep on active navigation, progress and selected controls:
+     finite sweeps end parked off-screen (background-position: -160% 0), avoiding infinite repaint */
   :root:not([data-motion='off']) :is(
     .topnav__item.is-active, .mobile-tabs__item.is-active, .admin-nav__item.is-active,
     .topbar__icon.is-active, .segmented button.is-active, .answer-btn.is-on,
     .settings-palette__swatch.is-active
-  )::before { animation: ee-sheen 3.4s linear infinite; }
+  )::before { animation: ee-sheen 3.4s linear 2; }
   :root:not([data-motion='off']) .progress--signal i.is-on,
   :root:not([data-motion='off']) .ui-progress--highlight .ui-progress__track > i.is-on,
   :root:not([data-motion='off']) .anti-rhythm li:first-child .anti-rhythm__bar {
-    animation: ee-sheen 2.8s linear infinite;
+    animation: ee-sheen 2.8s linear 2;
   }
+}
+
+/* Pause all decorative animations when the document/tab is hidden (set by main.tsx). */
+:root[data-page-hidden='true'] *,
+:root[data-page-hidden='true'] *::before,
+:root[data-page-hidden='true'] *::after {
+  animation-play-state: paused !important;
 }
 
 /* sheen layer: lives under the label, parked off-screen when at rest */
@@ -757,6 +782,9 @@ input, textarea, [contenteditable='true'] { caret-color: var(--caret); }
 }
 
 /* ---------- 16. motion off / reduced motion: nothing moves ---------- */
+:root[data-motion='off'] :is(.app-shell, .login-page, .admin-shell, .admin-login-page, .boot-screen, .session-page, .maintenance-page)::before {
+  animation: none !important;
+}
 :root[data-motion='off'] *,
 :root[data-motion='off'] *::before,
 :root[data-motion='off'] *::after {

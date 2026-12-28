@@ -1,3 +1,4 @@
+import { Suspense } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useSite } from '../site/SiteContext';
@@ -116,7 +117,9 @@ export function MainLayout() {
       )}
 
       <main className="app-main">
-        <Outlet />
+        <Suspense fallback={<div className="route-loading" role="status"><div className="eyebrow">// LOADING</div><p>正在加载页面…</p></div>}>
+          <Outlet />
+        </Suspense>
       </main>
 
       <nav className="mobile-tabs mobile-tabs--5" aria-label="移动端主导航">

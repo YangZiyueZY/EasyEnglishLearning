@@ -27,6 +27,8 @@ interface AuthContextValue {
   /** Set when the account font exists but could not be loaded; the UI falls back to the default font. */
   fontError: string | null;
   fontLoading: boolean;
+  /** Last settings PATCH failure message; cleared on the next update attempt or success. */
+  settingsError: string | null;
   reloadFont: () => void;
   refresh: () => Promise<void>;
 }
@@ -98,9 +100,24 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [bootError, setBootError] = useState<string | null>(null);
   const [fontError, setFontError] = useState<string | null>(null);
   const [fontLoading, setFontLoading] = useState(false);
+  const [settingsError, setSettingsError] = useState<string | null>(null);
   const [fontReloadTick, setFontReloadTick] = useState(0);
   const fontFaceRef = useRef<FontFace | null>(null);
   const fontRequestRef = useRef(0);
+  /** Monotonic counter for settings writes: only the newest in-flight PATCH may commit/rollback. */
+  const settingsSeqRef = useRef(0);
+  /** Last settings object confirmed by the server (boot / login / last applied PATCH). */
+  const lastConfirmedRef = useRef<Settings | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      settingsSeqRef.current += 1;
+      fontRequestRef.current += 1;
+    };
+  }, []);
 
   /** Detach the account font and fall back to the default font stack. */
   const clearCustomFont = useCallback(() => {
@@ -113,24 +130,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
+    const seq = settingsSeqRef.current;
     setBootError(null);
     try {
       const data = await api.me();
+      if (!mountedRef.current) return;
+      const nextSettings = normalizeSettings(data.settings);
+      // Avoid clobbering optimistic changes made while /api/auth/me was in flight.
+      if (settingsSeqRef.current === seq) {
+        lastConfirmedRef.current = nextSettings;
+        setSettings(nextSettings);
+      }
       setUser(data.user);
-      setSettings(normalizeSettings(data.settings));
       setBanks(data.banks);
-      applyTheme(data.settings.theme);
+      applyTheme(nextSettings?.theme ?? data.settings.theme);
     } catch (e) {
+      if (!mountedRef.current) return;
       // 维护模式下 /api/auth/me 对未登录/普通用户返回 503 MAINTENANCE_MODE：
       // 按未登录处理，让 App 展示维护页、RequireAdmin 跳转 /admin/login，而不是误报“无法连接服务”。
       if (e instanceof ApiError && (e.status === 401 || e.code === 'MAINTENANCE_MODE')) {
+        settingsSeqRef.current += 1;
+        lastConfirmedRef.current = null;
         setUser(null); setSettings(null); setBanks([]);
         setBootError(null);
       } else {
         setBootError(e instanceof Error ? e.message : '无法连接服务器');
       }
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, []);
 
@@ -194,7 +221,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [customFontKey, fontReloadTick, clearCustomFont]);
 
   const acceptBootstrap = useCallback((data: { user: User; settings: Settings; banks: Bank[] }) => {
-    setUser(data.user); setSettings(normalizeSettings(data.settings)); setBanks(data.banks);
+    settingsSeqRef.current += 1;
+    const nextSettings = normalizeSettings(data.settings);
+    lastConfirmedRef.current = nextSettings;
+    setUser(data.user); setSettings(nextSettings); setBanks(data.banks);
+    setSettingsError(null);
     applyTheme(data.settings.theme);
   }, []);
 
@@ -207,36 +238,70 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [acceptBootstrap]);
 
   const logout = useCallback(async () => {
+    settingsSeqRef.current += 1;
+    lastConfirmedRef.current = null;
     try { await api.logout(); } finally {
-      setUser(null); setSettings(null); setBanks([]); applyTheme('light');
-      applyWordFontScale(DEFAULT_WORD_FONT_SCALE);
-      clearCustomFont();
-      setFontError(null); setFontLoading(false);
+      if (mountedRef.current) {
+        setUser(null); setSettings(null); setBanks([]); applyTheme('light');
+        applyWordFontScale(DEFAULT_WORD_FONT_SCALE);
+        clearCustomFont();
+        setFontError(null); setFontLoading(false); setSettingsError(null);
+      }
     }
   }, [clearCustomFont]);
 
   const updateSettings = useCallback(async (patch: Partial<Settings>) => {
-    const data = await api.updateSettings(patch);
-    const next = normalizeSettings(data.settings) ?? data.settings;
-    setSettings(next);
-    if (patch.theme) applyTheme(next.theme);
-    return next;
+    const seq = ++settingsSeqRef.current;
+    const rollback = lastConfirmedRef.current;
+    setSettingsError(null);
+    // Optimistic apply: reflect appearance / settings immediately before the PATCH resolves.
+    setSettings((prev) => {
+      const base = prev ?? rollback;
+      if (!base) return prev;
+      return normalizeSettings({ ...base, ...patch }) ?? base;
+    });
+    if (patch.theme) applyTheme(patch.theme);
+
+    try {
+      const data = await api.updateSettings(patch);
+      const next = normalizeSettings(data.settings) ?? data.settings;
+      if (mountedRef.current && seq === settingsSeqRef.current) {
+        lastConfirmedRef.current = next;
+        setSettings(next);
+        if (patch.theme) applyTheme(next.theme);
+      }
+      return next;
+    } catch (e) {
+      if (mountedRef.current && seq === settingsSeqRef.current) {
+        // Roll back only if no newer optimistic change superseded this PATCH.
+        setSettings(rollback);
+        applyTheme(rollback?.theme);
+        setSettingsError(e instanceof Error ? e.message : '设置保存失败，已恢复原设置');
+      }
+      throw e;
+    }
   }, []);
 
   const uploadFont = useCallback(async (fileName: string, dataBase64: string) => {
     const data = await api.uploadFont(fileName, dataBase64);
     const next = normalizeSettings(data.settings) ?? data.settings;
-    setSettings(next);
-    setFontReloadTick((n) => n + 1);
+    if (mountedRef.current) {
+      lastConfirmedRef.current = next;
+      setSettings(next);
+      setFontReloadTick((n) => n + 1);
+    }
     return next;
   }, []);
 
   const deleteFont = useCallback(async () => {
     const data = await api.deleteFont();
     const next = normalizeSettings(data.settings) ?? data.settings;
-    setSettings(next);
-    clearCustomFont();
-    setFontError(null);
+    if (mountedRef.current) {
+      lastConfirmedRef.current = next;
+      setSettings(next);
+      clearCustomFont();
+      setFontError(null);
+    }
     return next;
   }, [clearCustomFont]);
 
@@ -244,9 +309,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AuthContextValue>(() => ({
     user, settings, banks, loading, bootError, login, register, logout, updateSettings,
-    uploadFont, deleteFont, fontError, fontLoading, reloadFont, refresh,
+    uploadFont, deleteFont, fontError, fontLoading, settingsError, reloadFont, refresh,
   }), [user, settings, banks, loading, bootError, login, register, logout, updateSettings,
-    uploadFont, deleteFont, fontError, fontLoading, reloadFont, refresh]);
+    uploadFont, deleteFont, fontError, fontLoading, settingsError, reloadFont, refresh]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

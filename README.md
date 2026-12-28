@@ -13,7 +13,7 @@
 
 ## 源码运行
 
-环境要求：Node.js ≥ 22、pnpm 12、Linux / macOS。服务端 PDF 直出需要 Chromium，建议安装 `chromium` 与 Noto CJK 字体；也可通过 `CHROMIUM_PATH` 指定浏览器路径。
+环境要求：**Node.js ≥ 22.18（推荐 Node 24）**、pnpm 12、Linux / macOS。Node ≥ 22.18 原生支持 TypeScript 类型擦除（推荐 Node 24 以获得稳定默认开启的类型擦除），生产启动、建库、导入词库与管理员提升均直接用 `node src/*.ts` 运行，不依赖 tsx。服务端 PDF 直出需要 Chromium，建议安装 `chromium` 与 Noto CJK 字体；也可通过 `CHROMIUM_PATH` 指定浏览器路径。
 
 ```bash
 pnpm install
@@ -32,6 +32,7 @@ pnpm admin:promote <用户名>
 ```bash
 pnpm build         # 前端 tsc + vite build
 pnpm start:lan     # 监听 0.0.0.0:3101，托管前端与 API
+# 等价于：HOST=0.0.0.0 node apps/api/src/index.ts（生产运行时不需要 tsx / typescript / vite）
 ```
 
 其他设备可通过 `http://<服务器 IP>:3101` 访问。`ALLOW_REGISTRATION` / `INVITE_CODE` / `DEFAULT_TIMEZONE` 只在首次初始化站点设置时作为默认值，之后由管理后台「网站设置」管理。
@@ -67,11 +68,63 @@ docker run -d --name easily-english \
   ghcr.io/yangziyuezy/easyenglishlearning:latest
 ```
 
-- 首次启动时，如果数据目录下没有数据库，容器会自动建表并导入 3 本预置词库；设置 `AUTO_SEED=false` 可关闭自动初始化。
-- 数据（SQLite 数据库、词库缓存、账号自定义字体）保存在 `/app/data`，建议挂载命名卷或持久化目录；使用宿主机目录时请确保容器内 UID 1000 可写。
-- 镜像包含 Node.js、pnpm、Chromium 与 Noto CJK 字体。
-- 创建管理员：`docker exec -it easily-english pnpm admin:promote <用户名>`，然后访问 `/admin/login`。
-- 也可在本仓库根目录执行 `docker build -t easily-english:local .` 自行构建镜像。
+ - 首次启动时，如果数据目录下没有数据库，容器入口脚本会直接执行 `node /app/apps/api/src/db/seed.ts` 建表并导入 3 本预置词库；设置 `AUTO_SEED=false` 可关闭自动初始化。挂载了空的命名卷或宿主机目录时，入口会自动把镜像内置的 `manifest.json` 与 3 个预置词包补齐到 `/app/data/source-books`。
+ - 数据（SQLite 数据库、词库缓存、账号自定义字体）保存在 `/app/data`，建议挂载命名卷或持久化目录；使用宿主机目录时请确保容器内 UID 1000 可写。
+ - 镜像采用多阶段构建 + `pnpm deploy --prod` 裁剪：只包含 Node 24 运行时、约 67 MiB 的生产 `node_modules`、API 源码、`packages/shared` 源码、前端 `dist`，以及 Chromium、Noto CJK 字体、`tini`、`ca-certificates` 和 `curl`。**镜像内不再安装 pnpm，也不含 tsx / vite / vitest / typescript**。
+ - 进程模型：PID 1 为 `tini`，CMD 直接执行 `node apps/api/src/index.ts`（无 pnpm/sh/tsx 中转），SIGTERM 可秒级优雅退出。默认 `NODE_OPTIONS=--max-old-space-size=384`，默认 `PDF_WARMUP=false`（Chromium 按需启动、空闲 5 分钟回收，不常驻预热）。
+ - 健康检查：容器内置 `HEALTHCHECK` 使用 `curl -fsS --max-time 3 "http://127.0.0.1:${PORT:-3101}/api/health"`（自动读取动态 `PORT`）。
+ - 在宿主机检查服务：`curl -fsS http://127.0.0.1:3101/api/health`（返回 `{"ok":true}`）；也可在容器内执行 `docker exec easily-english curl -fsS "http://127.0.0.1:${PORT:-3101}/api/health"`（宿主机 shell 若已设置同名 PORT 变量注意会被提前展开，或直接写死容器端口 3101）。
+ - 创建管理员（容器内直接运行原生脚本，无需 pnpm）：
+
+```bash
+docker exec -it easily-english node /app/apps/api/src/db/promote-admin.ts <用户名>
+```
+
+  然后访问 `/admin/login`。手动导入全部/指定词库同理：`docker exec -it easily-english node /app/apps/api/src/importer/cli.ts`。
+
+### 资源受限部署（Docker Compose 示例）
+
+下面示例将容器内存上限设为 768 MiB、进程数上限设为 512（Chromium 渲染时子进程较多，不建议把 `pids_limit` 调得过低）：
+
+```yaml
+services:
+  easily-english:
+    image: ghcr.io/yangziyuezy/easyenglishlearning:latest
+    container_name: easily-english
+    restart: unless-stopped
+    ports:
+      - "3101:3101"
+    volumes:
+      - easily-english-data:/app/data
+    environment:
+      APP_ORIGIN: "http://localhost:3101"
+      PDF_WARMUP: "false"
+      PDF_BROWSER_IDLE_MS: "300000"
+      PDF_MAX_QUEUE: "8"
+      # 注意：Dockerfile 默认 NODE_OPTIONS="--max-old-space-size=384"，这里会覆盖镜像默认值。
+      # 若你的网络环境依赖 HTTP_PROXY/HTTPS_PROXY 代理出网，NODE_OPTIONS 必须合并保留 --use-env-proxy！
+      NODE_OPTIONS: "--max-old-space-size=384 --use-env-proxy"
+    mem_limit: 768m
+    pids_limit: 512
+
+volumes:
+  easily-english-data:
+```
+
+> 提示：默认 ENTRYPOINT 已是 `tini -- /usr/local/bin/docker-entrypoint.sh`，CMD 为 `["node", "apps/api/src/index.ts"]`，一般无需在 compose 中覆盖 `command` 或额外设置 `init: true`。在 compose 下创建管理员可执行：
+> `docker compose exec -it easily-english node /app/apps/api/src/db/promote-admin.ts <用户名>`。
+
+### 自行构建与镜像冒烟测试
+
+可在本仓库根目录执行 `docker build -t easily-english:local .` 自行构建镜像，并用仓库自带的冒烟脚本做部署验证：
+
+```bash
+scripts/docker-smoke.sh easily-english:local
+# 可选：传入已存在的账号（或 cookie），额外验证 PDF 下载返回 200 且以 %PDF- 开头：
+scripts/docker-smoke.sh --image easily-english:local --username <用户> --password <密码>
+```
+
+冒烟脚本只启动自己的临时容器（绑定 `127.0.0.1` 动态端口 + 独立临时命名卷，带 `trap` 自动清理，绝不触碰已有容器和卷），断言容器 healthy、首页与静态资源缓存头、进程无 tsx/vite/esbuild/pnpm watch、生产 `node_modules` ≤350 MiB、`PDF_WARMUP=false` 下无 Chromium 进程，以及 `docker stop` 在 10 秒内退出且无残留。
 
 ## 环境变量
 
@@ -87,6 +140,14 @@ docker run -d --name easily-english \
 | `AUTO_SEED` | Docker 入口是否在数据库缺失时自动初始化，默认 `true` |
 | `WORD_BOOK_MANIFEST_URL` / `WORD_BOOK_RAW_BASE` | 官方词库 manifest 与 zip 下载地址，可指向内网镜像 |
 | `WORD_BOOK_MANIFEST_TTL_MS` / `WORD_BOOK_DOWNLOAD_TIMEOUT_MS` | manifest 缓存时间与下载超时 |
+| `PDF_WARMUP` | 是否在服务启动时提前启动并预热 Chromium，默认 `false`（按需懒启动）。设为 `true` 且 `PDF_BROWSER_IDLE_MS=0` 可恢复旧的“常驻预热”行为（首份 PDF 更快，但 Chromium 常驻占用额外内存） |
+| `PDF_BROWSER_IDLE_MS` | PDF 浏览器空闲自动关闭时间（毫秒），默认 `300000`（5 分钟）；设为 `0` 表示不自动关闭（常驻） |
+| `PDF_MAX_QUEUE` | 同时排队等待渲染的 PDF 请求上限，默认 `8` |
+| `WORDBOOK_MAX_ZIP_BYTES` / `WORDBOOK_MAX_UNCOMPRESSED_BYTES` | 词库 zip 最大字节数（默认 32 MiB = `33554432`）与解压后最大字节数（默认 96 MiB = `100663296`），防止超大压缩包拖垮内存 |
+| `WORDBOOK_IMPORT_CONCURRENCY` | 词库并发导入上限，默认 `2` |
+| `SQLITE_CACHE_KB` / `SQLITE_MMAP_BYTES` / `SQLITE_TEMP_STORE` | SQLite 缓存大小（默认 `16384` KiB = 16 MiB）、mmap 窗口字节数（默认 64 MiB = `67108864`）与临时表存储（默认 `MEMORY`） |
+| `AUDIO_CACHE_DIR` / `WORDBOOK_CACHE_DIR` | 发音音频缓存与词库 zip 缓存目录，默认 `data/cache/audio`、`data/cache/wordbooks`（Docker 内位于持久化 `/app/data/cache/` 下） |
+| `NODE_OPTIONS` | Docker 镜像默认 `--max-old-space-size=384`。若在 compose 中覆盖此变量且出网依赖 HTTP(S) 代理，请合并写成 `--max-old-space-size=384 --use-env-proxy`，避免丢失代理支持 |
 
 普通用户的 AI 配置与 API Key 仅保存在浏览器本地；管理员可在 `/admin/ai` 配置站点默认 AI（保存在服务端 `ai_default_settings` 表，Key 只写不读）。所有服务端配置放在 `.env` 中，不要提交到 Git。
 
@@ -204,12 +265,12 @@ docker-entrypoint.sh  容器启动与首次自动初始化
 
 ## GitHub Actions 与版本发布
 
-- **CI**：在 Pull Request 或手动触发时运行类型检查、测试与前端构建。
+- **CI**：在 Pull Request 或手动触发时运行类型检查、测试、前端构建，并通过 `docker-smoke` job 构建 Docker 镜像后执行 `scripts/docker-smoke.sh` 做容器冒烟测试。
 - **Release**：在推送 `v*` 标签，或在 Actions 中手动运行 `Release` 工作流并填写版本号（如 `v0.2.0`）时执行：
   1. 更新所有 workspace 的版本号并提交到 `main`（手动触发时）；
   2. 创建并推送版本标签；
   3. 运行测试并构建前端；
-  4. 构建并推送 `linux/amd64` / `linux/arm64` Docker 镜像到 GHCR；
+  4. 先通过 `docker-smoke` job 在 amd64 构建并冒烟验证镜像，通过后构建并推送 `linux/amd64` / `linux/arm64` Docker 镜像到 GHCR；
   5. 创建 GitHub Release，附上前端静态包、镜像信息与校验文件。
 
 ## 测试

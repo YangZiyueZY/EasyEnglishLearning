@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { parseWordInputText } from '@easily/shared';
 import { useAuth } from '../auth/AuthContext';
@@ -7,11 +7,12 @@ import { api, ApiError } from '../api/client';
 import type { AddCustomWordsResult, CustomBankDetail, CustomBankImportFormat, CustomWord, CustomWordPatch, ImportCustomBankResult } from '../api/types';
 import { Glyph } from '../components/Glyph';
 import { SelectMenu } from '../components/SelectMenu';
-import { ImageExtractDialog } from '../components/ImageExtractDialog';
 import { Modal } from '../components/Modal';
 import { useToast } from '../components/Toast';
 import { WordResultSummary } from '../components/wordbooks/WordResultSummary';
 import { errorMessage, saveBlob } from '../components/wordbooks/utils';
+
+const LazyImageExtractDialog = lazy(() => import('../components/ImageExtractDialog').then((m) => ({ default: m.ImageExtractDialog })));
 
 const ENRICH_LABEL: Record<string, string> = { pending: '待补全', done: '已补全', failed: '补全失败' };
 const ENRICH_CLASS: Record<string, string> = { pending: 'wb-chip wb-chip--pending', done: 'wb-chip wb-chip--done', failed: 'wb-chip wb-chip--failed' };
@@ -103,9 +104,21 @@ export function CustomWordbankPage() {
   const currentBankId = settings?.currentBankId ?? banks[0]?.id ?? null;
   const isCurrent = currentBankId === bankId;
 
-  const parsed = useMemo(() => parseWordInputText(text), [text]);
-  const importBytes = useMemo(() => new Blob([importText]).size, [importText]);
+  const [debouncedText, setDebouncedText] = useState(text);
+  useEffect(() => {
+    if (text === '') { setDebouncedText(''); return; }
+    const timer = window.setTimeout(() => setDebouncedText(text), 200);
+    return () => window.clearTimeout(timer);
+  }, [text]);
+  const parsed = useMemo(() => parseWordInputText(debouncedText), [debouncedText]);
+  const [importBytes, setImportBytes] = useState(() => new Blob([importText]).size);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setImportBytes(new Blob([importText]).size), 200);
+    return () => window.clearTimeout(timer);
+  }, [importText]);
   const importTooLarge = importBytes > MAX_IMPORT_BYTES;
+  const listSeqRef = useRef(0);
+  const pollInFlightRef = useRef(false);
   const words = detail?.words ?? [];
   const existingWords = useMemo(
     () => Array.from(new Set((detail?.words ?? []).map((w) => w.normalized || w.headword.toLowerCase()))),
@@ -136,16 +149,17 @@ export function CustomWordbankPage() {
     if (!customBanksEnabled) { setLoading(false); return; }
     if (!validId) { setLoading(false); setNotFound(true); return; }
     let cancelled = false;
+    const seq = ++listSeqRef.current;
     setListLoading(true);
     api.getCustomBank(bankId, { q: q || undefined, limit, offset })
       .then((res) => {
-        if (cancelled) return;
+        if (cancelled || seq !== listSeqRef.current) return;
         setDetail(res);
         setNotFound(false);
         setLoadError(null);
       })
       .catch((e) => {
-        if (cancelled) return;
+        if (cancelled || seq !== listSeqRef.current) return;
         if (e instanceof ApiError && (e.code === 'CUSTOM_BANK_NOT_FOUND' || e.status === 404)) {
           setNotFound(true);
           setDetail(null);
@@ -154,7 +168,7 @@ export function CustomWordbankPage() {
         }
       })
       .finally(() => {
-        if (cancelled) return;
+        if (cancelled || seq !== listSeqRef.current) return;
         setLoading(false);
         setListLoading(false);
       });
@@ -186,13 +200,50 @@ export function CustomWordbankPage() {
     }
   }, [detail, offset, limit]);
 
-  // 有 pending 词时轮询补全状态（后台队列完成后自动更新）。
+  // 有 pending 词时轮询补全状态：可见才调度、上一轮完成后才 setTimeout、单在途防重叠、回前台补查。
   const pendingEnrichment = detail?.pendingEnrichment ?? 0;
   useEffect(() => {
     if (!customBanksEnabled || pendingEnrichment <= 0) return;
-    const timer = window.setInterval(() => setTick((n) => n + 1), 5000);
-    return () => window.clearInterval(timer);
-  }, [pendingEnrichment, customBanksEnabled]);
+    let disposed = false;
+    let timer: number | null = null;
+    const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    const clearTimer = () => {
+      if (timer !== null) { window.clearTimeout(timer); timer = null; }
+    };
+    const runPoll = async () => {
+      timer = null;
+      if (disposed || !isVisible() || pollInFlightRef.current) return;
+      pollInFlightRef.current = true;
+      const seq = ++listSeqRef.current;
+      try {
+        const res = await api.getCustomBank(bankId, { q: q || undefined, limit, offset });
+        if (!disposed && seq === listSeqRef.current) {
+          setDetail(res);
+          setNotFound(false);
+        }
+      } catch {
+        // 后台补全静默刷新失败不弹提示，下一轮重试
+      } finally {
+        pollInFlightRef.current = false;
+      }
+      if (!disposed && isVisible()) schedule(5000);
+    };
+    const schedule = (delay: number) => {
+      clearTimer();
+      if (!disposed && isVisible()) timer = window.setTimeout(() => { void runPoll(); }, delay);
+    };
+    const onVisibilityChange = () => {
+      if (!isVisible()) clearTimer();
+      else schedule(0);
+    };
+    schedule(5000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      disposed = true;
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [pendingEnrichment, customBanksEnabled, bankId, q, limit, offset]);
 
   useEffect(() => {
     if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected;
@@ -836,13 +887,15 @@ export function CustomWordbankPage() {
         )}
       </section>
 
-      {aiImageEnabled && (
-        <ImageExtractDialog
-          open={imageOpen}
-          onClose={() => setImageOpen(false)}
-          onAddWords={handleAddFromImage}
-          existingWords={existingWords}
-        />
+      {aiImageEnabled && imageOpen && (
+        <Suspense fallback={<div className="page-loading" role="status">正在加载图片识图…</div>}>
+          <LazyImageExtractDialog
+            open={imageOpen}
+            onClose={() => setImageOpen(false)}
+            onAddWords={handleAddFromImage}
+            existingWords={existingWords}
+          />
+        </Suspense>
       )}
 
       <Modal

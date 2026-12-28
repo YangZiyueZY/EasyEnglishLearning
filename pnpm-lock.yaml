@@ -190,6 +190,9 @@ importers:
       '@easily/shared':
         specifier: workspace:*
         version: link:../../packages/shared
+      '@fastify/compress':
+        specifier: ^9.4.3
+        version: 9.4.3
       '@fastify/cookie':
         specifier: ^11.0.2
         version: 11.1.5
@@ -879,6 +882,9 @@ packages:
 
   '@fastify/ajv-compiler@4.0.9':
     resolution: {integrity: sha512-r7l+tGli5qCwRda9RUxpm97PweKFAQQtSNjqSPaArN6Jhz0iEm1K1Gd+e07WeccEqZtR3UpYS3sQ4kA4U0UBrQ==}
+
+  '@fastify/compress@9.4.3':
+    resolution: {integrity: sha512-Il7KYWbcEKsVtJFcMoJHpaROWHdVxXedgoHROBXk+dfmfWcT2sr9X68nzj/x78hfk/Y8p0iSEUwX9XHy6/oeOg==}
 
   '@fastify/cookie@11.1.5':
     resolution: {integrity: sha512-hs7e0otf7n/lJMpt63EFdQb5/u8kO6DeexEtLPVTybSdItC6SwJ1O0vtTyWvKNR70LZcHLlsUr/y3jFpqtyWRA==}
@@ -2738,6 +2744,12 @@ snapshots:
       ajv: 8.20.0
       ajv-formats: 3.0.1
       fast-uri: 4.2.4
+
+  '@fastify/compress@9.4.3':
+    dependencies:
+      '@fastify/accept-negotiator': 2.1.3
+      fastify-plugin: 6.0.1
+      mime-db: 1.52.0
 
   '@fastify/cookie@11.1.5':
     dependencies:

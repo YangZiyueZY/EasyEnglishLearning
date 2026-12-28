@@ -42,6 +42,14 @@ export class ManifestValidationError extends Error {
   }
 }
 
+/** Fatal error while opening/validating a wordbook zip container or its size limits. */
+export class WordbookZipError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WordbookZipError';
+  }
+}
+
 function nonEmptyString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
@@ -382,14 +390,36 @@ export function mapWordEntry(entry: unknown, fallbackRank: number): MappedWord |
   };
 }
 
-/** Read a source-book zip and return every JSONL record's mapped word. */
-export function readWordbookZip(zipPath: string): { words: MappedWord[]; skipped: number } {
+function maxUncompressedBytes(): number {
+  const value = Number(config.wordbookMaxUncompressedBytes);
+  return Number.isFinite(value) && value > 0 ? value : 96 * 1024 * 1024;
+}
+
+const DEFAULT_ZIP_BATCH_SIZE = 500;
+
+/**
+ * Iterate a wordbook zip's JSONL entries in bounded batches of MappedWord.
+ * - Checks the central-directory uncompressed size before inflating and checks
+ *   the actual inflated byte length afterwards (zip-bomb guard).
+ * - Splits lines by byte offsets over the inflated Buffer instead of allocating
+ *   a full UTF-16 copy plus a large split() string array.
+ * The generator's return value is the total number of skipped/invalid lines.
+ */
+export function* iterWordbookZipBatches(
+  zipPath: string,
+  batchSize: number = DEFAULT_ZIP_BATCH_SIZE,
+): Generator<MappedWord[], number, void> {
   if (!fs.existsSync(zipPath)) {
-    throw new Error(
+    throw new WordbookZipError(
       `Wordbook zip not found: ${zipPath}. 词库 zip 由项目仓库随 data/source-books/ 提供；请确认 zip 已随仓库检出，并检查 manifest 中的 zipUrl 与文件名是否正确。`,
     );
   }
-  const zip = new AdmZip(zipPath);
+  let zip: AdmZip;
+  try {
+    zip = new AdmZip(zipPath);
+  } catch (error) {
+    throw new WordbookZipError(`词库压缩包无法打开: ${zipPath} (${error instanceof Error ? error.message : String(error)})`);
+  }
   const entry = zip
     .getEntries()
     .find(
@@ -400,32 +430,71 @@ export function readWordbookZip(zipPath: string): { words: MappedWord[]; skipped
         !path.basename(e.entryName).startsWith('.'),
     );
   if (!entry) {
-    throw new Error(
+    throw new WordbookZipError(
       `No JSON data file inside wordbook zip: ${zipPath}. 请检查 manifest 指向的 zip 是否为完整有效的词库文件。`,
     );
   }
-  const raw = zip.readAsText(entry);
-  const words: MappedWord[] = [];
-  let skipped = 0;
-  const lines = raw.split(/\r?\n/);
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(line);
-    } catch {
-      skipped += 1;
-      continue;
-    }
-    const mapped = mapWordEntry(parsed, i + 1);
-    if (!mapped) {
-      skipped += 1;
-      continue;
-    }
-    words.push(mapped);
+  const limit = maxUncompressedBytes();
+  const declaredSize = Number(entry.header.size);
+  if (Number.isFinite(declaredSize) && declaredSize > limit) {
+    throw new WordbookZipError(`词库解压后 JSON 大小超过限制（声明 ${declaredSize} 字节，上限 ${limit} 字节）`);
   }
-  return { words, skipped };
+  let raw: Buffer;
+  try {
+    raw = entry.getData();
+  } catch (error) {
+    throw new WordbookZipError(`词库条目解压失败: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  if (raw.length > limit) {
+    throw new WordbookZipError(`词库解压后 JSON 大小超过限制（${raw.length} 字节，上限 ${limit} 字节）`);
+  }
+
+  const effectiveBatch = Number.isFinite(batchSize) && batchSize > 0 ? Math.floor(batchSize) : DEFAULT_ZIP_BATCH_SIZE;
+  let batch: MappedWord[] = [];
+  let skipped = 0;
+  let lineNo = 0;
+  let offset = 0;
+  while (offset <= raw.length) {
+    const nl = raw.indexOf(0x0a, offset);
+    const end = nl === -1 ? raw.length : nl;
+    const trimmedEnd = end > offset && raw[end - 1] === 0x0d ? end - 1 : end;
+    lineNo += 1;
+    if (trimmedEnd > offset) {
+      const line = raw.toString('utf8', offset, trimmedEnd).trim();
+      if (line) {
+        let parsed: unknown;
+        let ok = true;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          ok = false;
+        }
+        const mapped = ok ? mapWordEntry(parsed, lineNo) : null;
+        if (mapped) batch.push(mapped);
+        else skipped += 1;
+        if (batch.length >= effectiveBatch) {
+          yield batch;
+          batch = [];
+        }
+      }
+    }
+    if (nl === -1) break;
+    offset = nl + 1;
+  }
+  if (batch.length > 0) yield batch;
+  return skipped;
+}
+
+/** Read a source-book zip and return every JSONL record's mapped word. */
+export function readWordbookZip(zipPath: string): { words: MappedWord[]; skipped: number } {
+  const words: MappedWord[] = [];
+  const gen = iterWordbookZipBatches(zipPath, DEFAULT_ZIP_BATCH_SIZE);
+  let step = gen.next();
+  while (!step.done) {
+    for (const word of step.value) words.push(word);
+    step = gen.next();
+  }
+  return { words, skipped: step.value };
 }
 
 /**

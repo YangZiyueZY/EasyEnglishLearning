@@ -1,4 +1,4 @@
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, type ReactNode } from 'react';
 import { Navigate, Route, Routes, Link, useLocation } from 'react-router-dom';
 import { RequireAuth, useAuth } from './auth/AuthContext';
 import { useSite } from './site/SiteContext';
@@ -29,6 +29,34 @@ const AdminSettingsPage = lazy(() => import('./pages/admin/AdminSettingsPage').t
 const AdminUserProgressPage = lazy(() => import('./pages/admin/AdminUserProgressPage').then((m) => ({ default: m.AdminUserProgressPage })));
 const AdminAiSettingsPage = lazy(() => import('./pages/admin/AdminAiSettingsPage').then((m) => ({ default: m.AdminAiSettingsPage })));
 
+function BootFallback({ label = '正在加载页面…' }: { label?: string }) {
+  return <div className="boot-screen"><div className="eyebrow">// LOADING</div><p>{label}</p></div>;
+}
+
+function InlineFallback() {
+  return <div className="route-loading" role="status"><div className="eyebrow">// LOADING</div><p>正在加载页面…</p></div>;
+}
+
+function withInlineSuspense(node: ReactNode) {
+  return <Suspense fallback={<InlineFallback />}>{node}</Suspense>;
+}
+
+function withScreenSuspense(node: ReactNode) {
+  return <Suspense fallback={<BootFallback />}>{node}</Suspense>;
+}
+
+type IdleWindow = Window & {
+  requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+  cancelIdleCallback?: (handle: number) => void;
+};
+
+/** Warm the most likely next routes in browser idle time without competing with first paint. */
+function prefetchLearnChunks() {
+  void import('./pages/LearnHomePage')
+    .then(() => import('./pages/LearnSessionPage'))
+    .catch(() => { /* ignore offline / transient chunk fetch failures */ });
+}
+
 function NotFound() {
   return (
     <div className="boot-screen">
@@ -44,54 +72,68 @@ export function App() {
   const location = useLocation();
   const { user, loading: authLoading } = useAuth();
   const { site, loading: siteLoading } = useSite();
+  const userId = user?.id;
 
-  // 站点配置尚未返回时先等待，避免维护模式/注册开关闪烁。
+  useEffect(() => {
+    if (!userId) return;
+    const w = window as IdleWindow;
+    if (typeof w.requestIdleCallback === 'function') {
+      const handle = w.requestIdleCallback(prefetchLearnChunks, { timeout: 3000 });
+      return () => w.cancelIdleCallback?.(handle);
+    }
+    const timer = window.setTimeout(prefetchLearnChunks, 1500);
+    return () => window.clearTimeout(timer);
+  }, [userId]);
+
+  // 站点配置尚未返回时先等待，避免维护模式/注册开关闪烁（SiteProvider 有超时兜底）。
   if (siteLoading && !site) {
-    return <div className="boot-screen"><div className="eyebrow">// LOADING</div><p>正在读取站点信息…</p></div>;
+    return <BootFallback label="正在读取站点信息…" />;
   }
 
   const isAdminPath = location.pathname === '/admin' || location.pathname.startsWith('/admin/');
   if (site?.maintenanceMode && !isAdminPath) {
     if (authLoading) {
-      return <div className="boot-screen"><div className="eyebrow">// LOADING</div><p>正在确认账号权限…</p></div>;
+      return <BootFallback label="正在确认账号权限…" />;
     }
     if (user?.role !== 'admin') {
       return <MaintenancePage site={site} />;
     }
   }
 
+  // Suspense boundaries live around route elements / MainLayout's Outlet so
+  // MainLayout and AdminLayout chrome stay mounted across lazy navigations.
   return (
-    <Suspense fallback={<div className="boot-screen"><div className="eyebrow">// LOADING</div><p>正在加载页面…</p></div>}>
+    <Suspense fallback={<BootFallback />}>
       <Routes>
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/admin/login" element={<AdminLoginPage />} />
-      <Route element={<RequireAdmin />}>
-        <Route element={<AdminLayout />}>
-          <Route path="/admin" element={<AdminOverviewPage />} />
-          <Route path="/admin/users" element={<AdminUsersPage />} />
-          <Route path="/admin/users/:userId/progress" element={<AdminUserProgressPage />} />
-          <Route path="/admin/settings" element={<AdminSettingsPage />} />
-          <Route path="/admin/ai" element={<AdminAiSettingsPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/admin/login" element={<AdminLoginPage />} />
+        <Route element={<RequireAdmin />}>
+          <Route element={<AdminLayout />}>
+            <Route path="/admin" element={withInlineSuspense(<AdminOverviewPage />)} />
+            <Route path="/admin/users" element={withInlineSuspense(<AdminUsersPage />)} />
+            <Route path="/admin/users/:userId/progress" element={withInlineSuspense(<AdminUserProgressPage />)} />
+            <Route path="/admin/settings" element={withInlineSuspense(<AdminSettingsPage />)} />
+            <Route path="/admin/ai" element={withInlineSuspense(<AdminAiSettingsPage />)} />
+          </Route>
         </Route>
-      </Route>
-      <Route element={<RequireAuth />}>
-        <Route element={<MainLayout />}>
-          <Route path="/learn" element={<LearnHomePage />} />
-          <Route path="/anti" element={<AntiHomePage />} />
-          <Route path="/profile" element={<ProfilePage />} />
-          <Route path="/print" element={<PrintPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/wordbooks" element={<WordbooksPage />} />
-          <Route path="/wordbooks/ai" element={<AiSettingsPage />} />
-          <Route path="/wordbooks/:bankId" element={<CustomWordbankPage />} />
-          <Route path="/ai-study" element={<AiStudyPage />} />
+        <Route element={<RequireAuth />}>
+          <Route element={<MainLayout />}>
+            <Route path="/learn" element={<LearnHomePage />} />
+            <Route path="/anti" element={<AntiHomePage />} />
+            <Route path="/profile" element={<ProfilePage />} />
+            <Route path="/print" element={<PrintPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/wordbooks" element={<WordbooksPage />} />
+            <Route path="/wordbooks/ai" element={<AiSettingsPage />} />
+            <Route path="/wordbooks/:bankId" element={<CustomWordbankPage />} />
+            <Route path="/ai-study" element={<AiStudyPage />} />
+          </Route>
+          <Route path="/learn/session/:sessionId" element={withScreenSuspense(<LearnSessionPage />)} />
+          <Route path="/review/session/:sessionId" element={withScreenSuspense(<ReviewSessionPage />)} />
+          <Route path="/anti/session/:sessionId" element={withScreenSuspense(<AntiSessionPage />)} />
         </Route>
-        <Route path="/learn/session/:sessionId" element={<LearnSessionPage />} />
-        <Route path="/review/session/:sessionId" element={<ReviewSessionPage />} />
-        <Route path="/anti/session/:sessionId" element={<AntiSessionPage />} />
-      </Route>
-      <Route path="/" element={<Navigate to="/learn" replace />} />
-      <Route path="*" element={<NotFound />} />
+        <Route path="/" element={<Navigate to="/learn" replace />} />
+        <Route path="*" element={<NotFound />} />
       </Routes>
     </Suspense>
   );

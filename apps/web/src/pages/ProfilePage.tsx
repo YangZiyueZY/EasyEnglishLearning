@@ -26,6 +26,7 @@ export function ProfilePage() {
   const [markedLoading, setMarkedLoading] = useState(true);
   const [markedError, setMarkedError] = useState<string | null>(null);
   const [markedTick, setMarkedTick] = useState(0);
+  const [markedVisibleCount, setMarkedVisibleCount] = useState(100);
   const [cancelling, setCancelling] = useState<Set<number>>(() => new Set());
   const cancellingRef = useRef<Set<number>>(new Set());
 
@@ -61,6 +62,7 @@ export function ProfilePage() {
   useEffect(() => {
     if (bankId === null) { setMarkedWords([]); setMarkedError(null); setMarkedLoading(false); return; }
     let cancelled = false;
+    setMarkedVisibleCount(100);
     setMarkedWords([]); setMarkedError(null); setMarkedLoading(true);
     api.getMarkedWords(bankId)
       .then((data) => { if (!cancelled) setMarkedWords(data.words); })
@@ -282,7 +284,7 @@ export function ProfilePage() {
             )}
             {!markedLoading && !markedError && markedWords.length > 0 && (
               <ul className="marked-list" aria-label="重点单词列表">
-                {markedWords.map((word) => (
+                {markedWords.slice(0, markedVisibleCount).map((word) => (
                   <li key={word.id} className="marked-list__item">
                     <div className="marked-list__word">
                       <strong className="marked-list__headword">{word.headword}</strong>
@@ -300,6 +302,13 @@ export function ProfilePage() {
                   </li>
                 ))}
               </ul>
+            )}
+            {!markedLoading && !markedError && markedWords.length > markedVisibleCount && (
+              <div className="marked-panel__more">
+                <button type="button" className="btn btn--sm btn--secondary" onClick={() => setMarkedVisibleCount((n) => n + 100)}>
+                  加载更多（还有 {markedWords.length - markedVisibleCount} 个，已显示 {markedVisibleCount} / {markedWords.length}）
+                </button>
+              </div>
             )}
           </section>
 

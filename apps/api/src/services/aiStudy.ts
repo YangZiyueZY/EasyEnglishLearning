@@ -1,8 +1,8 @@
 import {
   AI_STUDY_OPTION_COUNT,
   AI_STUDY_QUESTION_COUNT,
+  addDays,
   buildAiStudyPrompt,
-  localDateOf,
 } from '@easily/shared';
 import type { DB } from '../db/client.ts';
 import { AppError, appError } from '../lib/errors.ts';
@@ -21,10 +21,68 @@ export const AI_STUDY_QUESTION_MAX_CHARS = 1_000;
 export const AI_STUDY_OPTION_MAX_CHARS = 1_000;
 export const AI_STUDY_EXPLANATION_MAX_CHARS = 4_000;
 export const AI_STUDY_MODEL_MAX_CHARS = 200;
+/** Upper bound of today's unknown words selected for an AI study prompt/snapshot. */
+export const AI_STUDY_DAILY_WORD_LIMIT = 300;
 /** One automatic retry after the first failed model call or invalid model output. */
 export const AI_STUDY_MAX_ATTEMPTS = 2;
 
 const NO_STUDY_WORDS_MESSAGE = '今天还没有筛出不认识的单词，请先完成今天的筛词';
+
+const tzOffsetFormatters = new Map<string, Intl.DateTimeFormat>();
+
+function getTzOffsetFormatter(timeZone: string): Intl.DateTimeFormat {
+  let formatter = tzOffsetFormatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      calendar: 'gregory',
+      numberingSystem: 'latn',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    });
+    tzOffsetFormatters.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
+function timeZoneOffsetMs(atMs: number, timeZone: string): number {
+  const parts: Record<string, number> = {};
+  for (const part of getTzOffsetFormatter(timeZone).formatToParts(new Date(atMs))) {
+    if (
+      part.type === 'year' || part.type === 'month' || part.type === 'day'
+      || part.type === 'hour' || part.type === 'minute' || part.type === 'second'
+    ) {
+      parts[part.type] = Number(part.value);
+    }
+  }
+  const asUtc = Date.UTC(parts.year!, parts.month! - 1, parts.day!, parts.hour === 24 ? 0 : parts.hour!, parts.minute!, parts.second!);
+  return asUtc - Math.floor(atMs / 1000) * 1000;
+}
+
+/** UTC instant (ms) of local midnight 00:00:00 on localDate in timeZone (DST-safe via iterative offset refinement). */
+function localMidnightUtcMs(localDate: string, timeZone: string): number {
+  const [year, month, day] = localDate.split('-').map(Number);
+  const guessUtc = Date.UTC(year!, month! - 1, day!, 0, 0, 0);
+  let start = guessUtc - timeZoneOffsetMs(guessUtc, timeZone);
+  for (let i = 0; i < 4; i += 1) {
+    const next = guessUtc - timeZoneOffsetMs(start, timeZone);
+    if (next === start) break;
+    start = next;
+  }
+  return start;
+}
+
+/** Half-open UTC ISO window [start, end) covering the civil day localDate in timeZone. */
+export function localDayUtcWindow(localDate: string, timeZone: string): { startIso: string; endIso: string } {
+  const startMs = localMidnightUtcMs(localDate, timeZone);
+  const endMs = localMidnightUtcMs(addDays(localDate, 1), timeZone);
+  return { startIso: new Date(startMs).toISOString(), endIso: new Date(endMs).toISOString() };
+}
 
 interface StudyWordRow {
   id: number;
@@ -68,35 +126,36 @@ function invalidOutput(): AppError {
 export function getTodayStudyWords(
   db: DB, userId: number, bankId: number, today: string, timezone: string,
 ): AiStudyWord[] {
+  const { startIso, endIso } = localDayUtcWindow(today, timezone);
   const rows = db.prepare(
-    `SELECT w.id AS id, w.headword AS headword, w.phonetic_us AS phonetic_us, w.phonetic_uk AS phonetic_uk,
-            w.meaning_zh AS meaning_zh, w.pos AS pos, fs.created_at AS step_created_at
-     FROM session_filter_steps fs
-     JOIN study_sessions s ON s.id = fs.session_id
-     JOIN words w ON w.id = fs.word_id AND w.bank_id = s.bank_id
-     JOIN user_words uw ON uw.user_id = s.user_id AND uw.word_id = fs.word_id AND uw.bank_id = s.bank_id
-     WHERE s.user_id = ? AND s.bank_id = ? AND s.kind = 'learn'
-       AND fs.decision = 'unknown' AND fs.undone_at IS NULL
-       AND uw.status IN ('to_learn', 'learning', 'learned')
-     ORDER BY fs.created_at ASC, fs.id ASC`,
-  ).all(userId, bankId) as StudyWordRow[];
+    `SELECT id, headword, phonetic_us, phonetic_uk, meaning_zh, pos
+     FROM (
+       SELECT w.id AS id, w.headword AS headword, w.phonetic_us AS phonetic_us, w.phonetic_uk AS phonetic_uk,
+              w.meaning_zh AS meaning_zh, w.pos AS pos,
+              fs.created_at AS step_created_at, fs.id AS step_id,
+              ROW_NUMBER() OVER (PARTITION BY w.id ORDER BY fs.created_at ASC, fs.id ASC) AS rn
+       FROM session_filter_steps fs
+       JOIN study_sessions s ON s.id = fs.session_id
+       JOIN words w ON w.id = fs.word_id AND w.bank_id = s.bank_id
+       JOIN user_words uw ON uw.user_id = s.user_id AND uw.word_id = fs.word_id AND uw.bank_id = s.bank_id
+       WHERE s.user_id = ? AND s.bank_id = ? AND s.kind = 'learn'
+         AND fs.decision = 'unknown' AND fs.undone_at IS NULL
+         AND fs.created_at >= ? AND fs.created_at < ?
+         AND uw.status IN ('to_learn', 'learning', 'learned')
+     ) ranked
+     WHERE rn = 1
+     ORDER BY step_created_at ASC, step_id ASC
+     LIMIT ?`,
+  ).all(userId, bankId, startIso, endIso, AI_STUDY_DAILY_WORD_LIMIT) as Omit<StudyWordRow, 'step_created_at'>[];
 
-  const seen = new Set<number>();
-  const words: AiStudyWord[] = [];
-  for (const row of rows) {
-    if (localDateOf(new Date(row.step_created_at), timezone) !== today) continue;
-    if (seen.has(row.id)) continue;
-    seen.add(row.id);
-    words.push({
-      id: row.id,
-      headword: row.headword,
-      phonetic_us: row.phonetic_us,
-      phonetic_uk: row.phonetic_uk,
-      meaning_zh: row.meaning_zh,
-      pos: row.pos,
-    });
-  }
-  return words;
+  return rows.map((row) => ({
+    id: row.id,
+    headword: row.headword,
+    phonetic_us: row.phonetic_us,
+    phonetic_uk: row.phonetic_uk,
+    meaning_zh: row.meaning_zh,
+    pos: row.pos,
+  }));
 }
 
 function parseStoredContent(json: string): AiStudyContent | null {

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import Fastify, { type FastifyInstance } from 'fastify';
 import cookie from '@fastify/cookie';
+import fastifyCompress from '@fastify/compress';
 import fastifyStatic from '@fastify/static';
 import { config } from './config.ts';
 import { initDb, type DB } from './db/client.ts';
@@ -27,6 +28,7 @@ import { registerAdminProgressRoutes } from './routes/adminProgress.ts';
 import { getSessionToken } from './auth/guard.ts';
 import { findUserBySessionToken } from './auth/session.ts';
 import { ensureSiteSettings } from './services/site.ts';
+import { closePdfBrowser } from './pdf/render.ts';
 
 export interface BuildAppOptions {
   db?: DB;
@@ -51,6 +53,13 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   });
 
   await app.register(cookie);
+
+  // Global compression (Brotli first, then gzip). Registered at the root scope
+  // before @fastify/static and route handlers so static assets and JSON share it.
+  await app.register(fastifyCompress, {
+    threshold: 1024,
+    encodings: ['br', 'gzip'],
+  });
 
   // Maintenance mode: non-admin users are locked out of every API except the
   // public site payload, health, logout, normal login (handler rejects
@@ -165,6 +174,7 @@ export async function buildApp(opts: BuildAppOptions = {}): Promise<FastifyInsta
   });
 
   app.addHook('onClose', async () => {
+    await closePdfBrowser();
     if (ownsDb) {
       try {
         db.close();

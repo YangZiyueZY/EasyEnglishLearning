@@ -15,8 +15,22 @@ data/cache
 data/fonts
 data/print-preview
 data/migration
+# Keep only manifest.json and the 3 preload zips needed by db:seed / local fallback.
+data/source-books/*.zip
+!data/source-books/1521164673602_GaoZhongluan_2.zip
+!data/source-books/1521164675301_GaoZhong_2.zip
+!data/source-books/1521164679263_GaoZhong_3.zip
 test-results
 playwright-report
 release
 e2e
 长期记忆
+**/tests
+**/__tests__
+**/*.test.ts
+**/*.spec.ts
+playwright.config.ts
+vitest.config.ts
+apps/*/vitest.config.ts
+packages/*/vitest.config.ts
+scripts/perf

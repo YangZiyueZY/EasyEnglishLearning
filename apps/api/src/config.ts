@@ -27,7 +27,7 @@ export const config = {
   chromiumPath: env('CHROMIUM_PATH', ''),
   webDistDir: path.join(ROOT_DIR, 'apps/web/dist'),
   sourceBooksDir: path.join(ROOT_DIR, 'data/source-books'),
-  audioCacheDir: path.join(ROOT_DIR, 'data/cache/audio'),
+  audioCacheDir: resolveFromRoot(env('AUDIO_CACHE_DIR', 'data/cache/audio')), 
   /** Per-account custom word fonts (uploaded via /api/settings/font). Lives under data/ so the Docker data volume persists it. */
   fontsDir: resolveFromRoot(env('FONTS_DIR', 'data/fonts')),
   wordbookManifestUrl: env(
@@ -35,9 +35,21 @@ export const config = {
     'https://raw.githubusercontent.com/YangZiyueZY/EasyEnglishLearning/main/data/source-books/manifest.json',
   ),
   wordbookRawBase: env('WORD_BOOK_RAW_BASE', ''),
-  wordbookCacheDir: path.join(ROOT_DIR, 'data/cache/wordbooks'),
+  wordbookCacheDir: resolveFromRoot(env('WORDBOOK_CACHE_DIR', 'data/cache/wordbooks')), 
   wordbookManifestTtlMs: Number(env('WORD_BOOK_MANIFEST_TTL_MS', '600000')),
   wordbookDownloadTimeoutMs: Number(env('WORD_BOOK_DOWNLOAD_TIMEOUT_MS', '30000')),
+  // PDF lifecycle: keep Chromium lazy and reclaim it when idle to save standby RAM.
+  pdfWarmup: env('PDF_WARMUP', 'false') === 'true',
+  pdfBrowserIdleMs: Number(env('PDF_BROWSER_IDLE_MS', '300000')),
+  pdfMaxQueue: Number(env('PDF_MAX_QUEUE', '8')),
+  // Wordbook import safety limits (existing largest source book is ~5.1 MiB).
+  wordbookMaxZipBytes: Number(env('WORDBOOK_MAX_ZIP_BYTES', String(32 * 1024 * 1024))),
+  wordbookMaxUncompressedBytes: Number(env('WORDBOOK_MAX_UNCOMPRESSED_BYTES', String(96 * 1024 * 1024))),
+  wordbookImportConcurrency: Number(env('WORDBOOK_IMPORT_CONCURRENCY', '2')),
+  // SQLite cache sizing in KiB (negative PRAGMA cache_size) and mmap window bytes.
+  sqliteCacheKb: Number(env('SQLITE_CACHE_KB', '16384')),
+  sqliteMmapBytes: Number(env('SQLITE_MMAP_BYTES', String(64 * 1024 * 1024))),
+  sqliteTempStore: env('SQLITE_TEMP_STORE', 'MEMORY'),
   isTest: process.env.NODE_ENV === 'test',
 };
 

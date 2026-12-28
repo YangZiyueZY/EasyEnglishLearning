@@ -11,6 +11,27 @@ import { WordQuickInfo, type LookupMarkState, type QuickLookupStatus } from './W
 import { useToast } from './Toast';
 
 const SOURCE_LABEL: Record<string, string> = { iciba: '爱词霸', baidu: '百度', youdao: '有道', local: '本地词库' };
+const QUICK_CACHE_MAX = 50;
+const MAX_ENTRY_DEPTH = 10;
+
+function cacheGetLru(cache: Map<string, QuickLookupResult>, key: string): QuickLookupResult | undefined {
+  const value = cache.get(key);
+  if (value) {
+    cache.delete(key);
+    cache.set(key, value);
+  }
+  return value;
+}
+
+function cacheSetLru(cache: Map<string, QuickLookupResult>, key: string, value: QuickLookupResult): void {
+  if (cache.has(key)) cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > QUICK_CACHE_MAX) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+}
 
 interface RootEntry { key: 'root'; kind: 'root'; word: string }
 interface QuickEntry { key: string; kind: 'quick'; word: string; result: QuickLookupResult }
@@ -100,7 +121,7 @@ function WordDetailContent({ word, onClose, onMarkChange }: {
       setQuickResult(null); setQuickError(null); setQuickStatus('loading');
       return;
     }
-    const cached = cacheRef.current.get(selected.cacheKey);
+    const cached = cacheGetLru(cacheRef.current, selected.cacheKey);
     if (cached) {
       setQuickResult(cached); setQuickError(null); setQuickStatus('ready');
       if (cached.mark && cached.mark.wordId === word.id) setRootMark({ wordId: cached.mark.wordId, marked: cached.mark.marked });
@@ -111,7 +132,7 @@ function WordDetailContent({ word, onClose, onMarkChange }: {
     api.quickLookup(selected.word)
       .then((res) => {
         if (cancelled) return;
-        cacheRef.current.set(selected.cacheKey, res);
+        cacheSetLru(cacheRef.current, selected.cacheKey, res);
         setQuickResult(res); setQuickStatus('ready');
         if (res.mark && res.mark.wordId === word.id) setRootMark({ wordId: res.mark.wordId, marked: res.mark.marked });
       })
@@ -128,7 +149,7 @@ function WordDetailContent({ word, onClose, onMarkChange }: {
 
   /* ---------- navigation / focus / scroll ---------- */
   const currentKey = current.key;
-  useEffect(() => () => { stopWordAudio(); }, []);
+  useEffect(() => () => { cacheRef.current.clear(); stopWordAudio(); }, []);
 
   const prevKeyRef = useRef(currentKey);
   useEffect(() => {
@@ -168,7 +189,7 @@ function WordDetailContent({ word, onClose, onMarkChange }: {
 
   function selectWord(token: string, tokenIndex: number, anchor: HTMLButtonElement, exampleIndex: number, detailKey: string) {
     const cacheKey = token.trim().toLowerCase();
-    const cached = cacheRef.current.get(cacheKey);
+    const cached = cacheGetLru(cacheRef.current, cacheKey);
     anchorRef.current = anchor;
     selectionSeq.current += 1;
     setQuickResult(cached ?? null);
@@ -183,12 +204,17 @@ function WordDetailContent({ word, onClose, onMarkChange }: {
     anchorRef.current = null;
     stopWordAudio();
     resetQuick();
-    setEntries((prev) => [...prev, {
-      key: `quick:${prev.length}:${result.queriedWord || result.matchedWord || clickedWord}`,
+    const newEntry: QuickEntry = {
+      key: `quick:${selectionSeq.current}:${result.queriedWord || result.matchedWord || clickedWord}`,
       kind: 'quick',
       word: clickedWord,
       result,
-    }]);
+    };
+    setEntries((prev) => {
+      if (prev.length < MAX_ENTRY_DEPTH) return [...prev, newEntry];
+      // 超过深度上限时保留根词并淘汰最早一层速查历史。
+      return [prev[0]!, ...prev.slice(-(MAX_ENTRY_DEPTH - 2)), newEntry];
+    });
   }
 
   function goBack() {

@@ -25,9 +25,9 @@
   --ui-scrim: rgba(22, 22, 22, 0.55);
 
   /* 字体：字体文件由 main.tsx 引入，这里只声明字体栈 */
-  --font-ui: 'Saira Variable', 'Noto Sans SC', sans-serif;
-  --font-text: 'Noto Sans SC', 'Noto Sans', sans-serif;
-  --font-ipa: 'Noto Sans', 'Noto Sans SC', sans-serif;
+  --font-ui: 'Saira Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
+  --font-text: 'Saira Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
+  --font-ipa: 'Lucida Sans Unicode', 'DejaVu Sans', 'Charis SIL', 'Doulos SIL', 'Segoe UI', 'PingFang SC', system-ui, sans-serif;
 
   /* 切角：只给可按的东西；窄屏略收 */
   --ui-cut: 8px;

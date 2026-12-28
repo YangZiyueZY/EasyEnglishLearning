@@ -46,15 +46,16 @@ function formatBytes(bytes: number): string {
   return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
-function ImagePreview({ image, onReplace, replaceDisabled, viaServer }: {
+function ImagePreview({ image, previewUrl, onReplace, replaceDisabled, viaServer }: {
   image: PreparedImage;
+  previewUrl?: string | null;
   onReplace?: () => void;
   replaceDisabled?: boolean;
   viaServer?: boolean;
 }) {
   return (
     <div className="ai-preview">
-      <img className="ai-preview__img" src={image.dataUrl} alt="待识别的图片预览" />
+      <img className="ai-preview__img" src={previewUrl ?? image.dataUrl} alt="待识别的图片预览" />
       <div className="ai-preview__meta">
         <div className="ai-preview__spec">
           <span>{image.width}×{image.height}</span>
@@ -77,12 +78,20 @@ function ImagePreview({ image, onReplace, replaceDisabled, viaServer }: {
   );
 }
 
+function base64ToJpegBlob(base64: string): Blob {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  return new Blob([bytes], { type: 'image/jpeg' });
+}
+
 export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }: ImageExtractDialogProps) {
   const [runtime, setRuntime] = useState<ActiveRuntime | null>(() => (open ? getActiveRuntime(readAiConfig()) : null));
   /** null = 正在读取站点默认摘要；接口失败会得到 available=false 的摘要，不会影响本地路径。 */
   const [siteDefaults, setSiteDefaults] = useState<SiteAiDefaults | null>(null);
   const [phase, setPhase] = useState<Phase>('idle');
   const [prepared, setPrepared] = useState<PreparedImage | null>(null);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [extracted, setExtracted] = useState<ExtractedWords | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(() => new Set<string>());
@@ -96,6 +105,8 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
   const cameraInputRef = useRef<HTMLInputElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const compressAbortRef = useRef<AbortController | null>(null);
+  const previewUrlRef = useRef<string | null>(null);
   const requestSeqRef = useRef(0);
   const sessionRef = useRef(0);
   const busyAddRef = useRef(false);
@@ -109,8 +120,36 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
   const existingRef = useRef<readonly string[]>(existingList);
   existingRef.current = existingList;
 
+  const clearPreview = useCallback(() => {
+    const url = previewUrlRef.current;
+    if (url) {
+      previewUrlRef.current = null;
+      try { URL.revokeObjectURL(url); } catch { /* ignore */ }
+    }
+    setPreviewUrl(null);
+  }, []);
+
+  const showPrepared = useCallback((image: PreparedImage | null) => {
+    clearPreview();
+    setPrepared(image);
+    if (!image) return;
+    try {
+      const url = URL.createObjectURL(base64ToJpegBlob(image.base64));
+      previewUrlRef.current = url;
+      setPreviewUrl(url);
+    } catch {
+      // 不支持 ObjectURL 时 ImagePreview 回退 dataUrl
+      setPreviewUrl(null);
+    }
+  }, [clearPreview]);
+
   const resetState = useCallback(() => {
     sessionRef.current += 1;
+    const compressController = compressAbortRef.current;
+    if (compressController) {
+      compressController.abort();
+      compressAbortRef.current = null;
+    }
     const controller = abortRef.current;
     if (controller) {
       controller.abort();
@@ -119,7 +158,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     requestSeqRef.current += 1;
     busyAddRef.current = false;
     setPhase('idle');
-    setPrepared(null);
+    showPrepared(null);
     setExtracted(null);
     setError(null);
     setSelected(new Set<string>());
@@ -129,7 +168,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     setModelLabel('');
     setActiveSource(null);
     setResultProviderId(null);
-  }, []);
+  }, [showPrepared]);
 
   const handleClose = useCallback(() => {
     resetState();
@@ -162,6 +201,12 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
 
   // 组件卸载时中止仍在进行的浏览器请求。
   useEffect(() => () => {
+    compressAbortRef.current?.abort();
+    compressAbortRef.current = null;
+    if (previewUrlRef.current) {
+      try { URL.revokeObjectURL(previewUrlRef.current); } catch { /* ignore */ }
+      previewUrlRef.current = null;
+    }
     const controller = abortRef.current;
     if (controller) {
       controller.abort();
@@ -263,13 +308,16 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     const previous = abortRef.current;
     if (previous) previous.abort();
     abortRef.current = null;
+    compressAbortRef.current?.abort();
+    const compressController = new AbortController();
+    compressAbortRef.current = compressController;
     const seq = requestSeqRef.current + 1;
     requestSeqRef.current = seq;
 
     setActiveSource(source);
     setResultProviderId(null);
     setPhase('compressing');
-    setPrepared(null);
+    showPrepared(null);
     setExtracted(null);
     setSelected(new Set<string>());
     setError(null);
@@ -277,19 +325,23 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     setModelLabel(initialModel);
 
     try {
-      const image = await compressImageToJpeg(file);
-      if (seq !== requestSeqRef.current) return;
-      setPrepared(image);
+      const image = await compressImageToJpeg(file, { signal: compressController.signal });
+      if (compressAbortRef.current === compressController) compressAbortRef.current = null;
+      if (seq !== requestSeqRef.current || compressController.signal.aborted) return;
+      showPrepared(image);
       await runExtraction(image, source, initialModel);
     } catch (err) {
+      if (compressAbortRef.current === compressController) compressAbortRef.current = null;
+      if (compressController.signal.aborted || isAbortError(err)) return;
       if (seq !== requestSeqRef.current) return;
-      if (isAbortError(err)) return;
       setError(errorMessage(err, '图片处理失败，请重试或换一张图片。'));
       setPhase('error');
     }
-  }, [open, runExtraction]);
+  }, [open, runExtraction, showPrepared]);
 
   function chooseAnother(): void {
+    compressAbortRef.current?.abort();
+    compressAbortRef.current = null;
     const controller = abortRef.current;
     if (controller) {
       controller.abort();
@@ -301,7 +353,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
     const site = siteDefaultsRef.current;
     const siteReady = !!site && site.available && !!site.providerId && !!site.model;
     setPhase('idle');
-    setPrepared(null);
+    showPrepared(null);
     setExtracted(null);
     setError(null);
     setSelected(new Set<string>());
@@ -585,7 +637,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
 
             {phase === 'extracting' && prepared && (
               <>
-                <ImagePreview image={prepared} viaServer={viaSite} />
+                <ImagePreview image={prepared} previewUrl={previewUrl} viaServer={viaSite} />
                 <div className="ai-loading" role="status" aria-live="polite">
                   <div className="ai-loading__bar" aria-hidden="true" />
                   <div>
@@ -602,7 +654,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
 
             {phase === 'error' && (
               <>
-                {prepared && <ImagePreview image={prepared} viaServer={viaSite} />}
+                {prepared && <ImagePreview image={prepared} previewUrl={previewUrl} viaServer={viaSite} />}
                 <div className="ai-alert" role="alert">
                   <div className="eyebrow">// 识别出错</div>
                   <p>{error ?? '识图失败，请重试。'}</p>
@@ -627,7 +679,7 @@ export function ImageExtractDialog({ open, onClose, onAddWords, existingWords }:
 
             {phase === 'done' && extracted && (
               <>
-                {prepared && <ImagePreview image={prepared} onReplace={chooseAnother} replaceDisabled={addBusy} viaServer={viaSite} />}
+                {prepared && <ImagePreview image={prepared} previewUrl={previewUrl} onReplace={chooseAnother} replaceDisabled={addBusy} viaServer={viaSite} />}
 
                 {candidates.length === 0 ? (
                   <div className="ai-empty" role="status">

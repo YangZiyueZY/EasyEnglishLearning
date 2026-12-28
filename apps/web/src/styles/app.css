@@ -17,9 +17,9 @@
   --grid-line: rgba(22, 22, 22, 0.045);
   --today-bg: rgba(255, 250, 0, 0.28);
   --today-bg-strong: rgba(255, 250, 0, 0.55);
-  --font-ui: 'Saira Variable', 'Saira', 'Noto Sans SC', 'Noto Sans CJK SC', sans-serif;
-  --font-text: 'Noto Sans SC', 'Noto Sans CJK SC', 'Noto Sans', sans-serif;
-  --font-ipa: 'Noto Sans', 'DejaVu Sans', 'Noto Sans SC', sans-serif;
+  --font-ui: 'Saira Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
+  --font-text: 'Saira Variable', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', 'Noto Sans CJK SC', 'Source Han Sans SC', system-ui, sans-serif;
+  --font-ipa: 'Lucida Sans Unicode', 'DejaVu Sans', 'Charis SIL', 'Doulos SIL', 'Segoe UI', 'PingFang SC', system-ui, sans-serif;
   --cut: 8px;
   --cut-sm: 6px;
   --page-pad: clamp(16px, 4vw, 40px);
@@ -249,6 +249,8 @@ code { font-family: 'DejaVu Sans Mono', ui-monospace, monospace; font-size: 0.92
 .boot-screen { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 8px; padding: 24px; }
 .boot-screen h1 { font-family: var(--font-ui); font-size: 28px; font-weight: 800; }
 .boot-screen p { color: var(--ink-2); font-size: 13px; margin-bottom: 10px; }
+.route-loading { padding: clamp(20px, 4vw, 40px); border: 1px solid var(--rule); background: var(--panel); color: var(--ink-2); }
+.route-loading p { margin-top: 6px; font-size: 13px; }
 .callout { display: flex; align-items: flex-start; gap: 10px; padding: 12px 14px; border: 1px solid var(--rule); border-left: 6px solid var(--ink-2); background: var(--panel); font-size: 13px; line-height: 1.65; }
 .callout--warn { border-left-color: var(--signal); border-color: var(--ink); }
 .callout--info { border-left-color: var(--ink-2); }

@@ -104,3 +104,42 @@ describe('useSession 静默轮询与本地写入的竞态', () => {
     expect(screen.getByTestId('answers').textContent).toBe('forgot,known');
   });
 });
+
+describe('useSession 前台事件单在途去重与可见性守卫', () => {
+  it('focus 与 visibilitychange 连续同时触发且请求在途时只请求一次', async () => {
+    mocks.getSession.mockResolvedValueOnce(snapshot(1));
+    render(<Probe />);
+    await screen.findByText('1');
+
+    const pending = deferred<SessionSnapshot>();
+    mocks.getSession.mockReturnValueOnce(pending.promise);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+      window.dispatchEvent(new Event('focus'));
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await vi.waitFor(() => expect(mocks.getSession).toHaveBeenCalledTimes(2));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(mocks.getSession).toHaveBeenCalledTimes(2);
+    await act(async () => { pending.resolve(snapshot(2)); await pending.promise; });
+    expect(screen.getByTestId('revision').textContent).toBe('2');
+  });
+
+  it('document.visibilityState 为 hidden 时不发起静默刷新', async () => {
+    mocks.getSession.mockResolvedValueOnce(snapshot(1));
+    render(<Probe />);
+    await screen.findByText('1');
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      act(() => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        window.dispatchEvent(new Event('focus'));
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      expect(mocks.getSession).toHaveBeenCalledTimes(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});

@@ -5,7 +5,7 @@
   "type": "module",
   "packageManager": "pnpm@12.21.0",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.18"
   },
   "scripts": {
     "dev": "concurrently -k -n API,WEB -c cyan,magenta \"pnpm --filter @easily/api dev\" \"pnpm --filter @easily/web dev\"",

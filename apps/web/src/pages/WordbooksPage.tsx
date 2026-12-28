@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../auth/AuthContext';
 import { useSite } from '../site/SiteContext';
@@ -69,19 +69,35 @@ export function WordbooksPage() {
     ? settings!.currentBankId
     : banks[0]?.id ?? null;
 
+  const loadInFlightRef = useRef(false);
+  const loadSeqRef = useRef(0);
+  const pollFailuresRef = useRef(0);
+  const lastPollAtRef = useRef(0);
+
   const load = useCallback(async (opts: { silent?: boolean } = {}) => {
+    if (opts.silent && loadInFlightRef.current) return;
+    loadInFlightRef.current = true;
+    const seq = ++loadSeqRef.current;
     if (!opts.silent) setLoading(true);
     try {
       const res = await api.listWordbooks();
+      if (seq !== loadSeqRef.current) return;
       setData(res);
       setLoadError(null);
+      pollFailuresRef.current = 0;
     } catch (e) {
-      const msg = errorMessage(e, '加载词库列表失败');
-      if (opts.silent) { toast(msg, 'warn'); } else { setLoadError(msg); }
+      if (seq !== loadSeqRef.current) return;
+      if (opts.silent) {
+        // 静默轮询失败不反复 toast，仅累计失败次数用于指数退避。
+        pollFailuresRef.current += 1;
+      } else {
+        setLoadError(errorMessage(e, '加载词库列表失败'));
+      }
     } finally {
+      if (seq === loadSeqRef.current) loadInFlightRef.current = false;
       if (!opts.silent) setLoading(false);
     }
-  }, [toast]);
+  }, []);
 
   useEffect(() => { void load(); }, [load, tick]);
 
@@ -90,9 +106,47 @@ export function WordbooksPage() {
   const hasPendingUpdate = !!data?.catalog.some((c) => c.updateAvailable && c.status !== 'downloading');
   useEffect(() => {
     if (!hasDownloading && !hasPendingUpdate) return;
-    const timer = window.setInterval(() => setTick((n) => n + 1), hasDownloading ? 3000 : 15000);
-    return () => window.clearInterval(timer);
-  }, [hasDownloading, hasPendingUpdate]);
+    const baseDelay = hasDownloading ? 3000 : 15000;
+    let disposed = false;
+    let timer: number | null = null;
+    const isVisible = () => typeof document === 'undefined' || document.visibilityState !== 'hidden';
+
+    const clearTimer = () => {
+      if (timer !== null) { window.clearTimeout(timer); timer = null; }
+    };
+    const runPoll = async () => {
+      timer = null;
+      if (disposed || !isVisible()) return;
+      lastPollAtRef.current = Date.now();
+      await load({ silent: true });
+      if (disposed || !isVisible()) return;
+      const failures = pollFailuresRef.current;
+      const nextDelay = failures > 0 ? Math.min(60_000, baseDelay * Math.pow(2, Math.min(failures, 5))) : baseDelay;
+      schedule(nextDelay);
+    };
+    const schedule = (delay: number) => {
+      clearTimer();
+      if (disposed || !isVisible()) return;
+      timer = window.setTimeout(() => { void runPoll(); }, delay);
+    };
+    const onVisibilityChange = () => {
+      if (!isVisible()) {
+        clearTimer();
+        return;
+      }
+      // 回前台 1 秒内补查一次（距上次轮询很近时稍作避让，避免连续并发）。
+      const elapsed = Date.now() - lastPollAtRef.current;
+      schedule(elapsed >= 1000 ? 0 : Math.max(200, 1000 - elapsed));
+    };
+
+    schedule(baseDelay);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      disposed = true;
+      clearTimer();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [hasDownloading, hasPendingUpdate, load]);
 
   function openCreate() {
     if (!customBanksEnabled) return;

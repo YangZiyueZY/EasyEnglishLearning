@@ -9,7 +9,7 @@ import {
 } from './aiSettings.ts';
 
 export const VISION_TIMEOUT_MS = 55_000;
-const MAX_UPSTREAM_RESPONSE_CHARS = 2_000_000;
+export const MAX_UPSTREAM_RESPONSE_BYTES = 2_000_000;
 
 /** Must stay equivalent to apps/web/src/ai/extract.ts EXTRACTION_PROMPT. */
 export const EXTRACTION_PROMPT = [
@@ -224,6 +224,79 @@ export interface AiVisionResult {
   providerId: AiProviderId;
 }
 
+/**
+ * Stream a response body while accumulating UTF-8 bytes; abort reading and
+ * cancel the stream immediately once maxBytes is exceeded (never after text()).
+ */
+export async function readBoundedResponseText(
+  response: Response,
+  maxBytes: number = MAX_UPSTREAM_RESPONSE_BYTES,
+  signal?: AbortSignal,
+): Promise<string> {
+  const cancelQuietly = async (reader: ReadableStreamDefaultReader<Uint8Array>) => {
+    try { await reader.cancel(); } catch { /* already cancelled or released */ }
+  };
+  const contentLengthRaw = response.headers?.get?.('content-length');
+  if (contentLengthRaw) {
+    const contentLength = Number(contentLengthRaw);
+    if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+      try { await response.body?.cancel(); } catch { /* ignore */ }
+      throw upstreamFailure();
+    }
+  }
+
+  if (!response.body || typeof response.body.getReader !== 'function') {
+    const raw = await response.text();
+    if (Buffer.byteLength(raw, 'utf8') > maxBytes) throw upstreamFailure();
+    return raw;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let total = 0;
+  let text = '';
+
+  const readNext = (): Promise<ReadableStreamReadResult<Uint8Array>> => {
+    if (!signal) return reader.read();
+    if (signal.aborted) return Promise.reject(new Error('aborted'));
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(new Error('aborted'));
+      signal.addEventListener('abort', onAbort, { once: true });
+      reader.read().then(
+        (result) => {
+          signal.removeEventListener('abort', onAbort);
+          resolve(result);
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort);
+          reject(error);
+        },
+      );
+    });
+  };
+
+  try {
+    for (;;) {
+      const { done, value } = await readNext();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await cancelQuietly(reader);
+        throw upstreamFailure();
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    text += decoder.decode();
+    return text;
+  } catch (error) {
+    await cancelQuietly(reader);
+    throw error;
+  } finally {
+    try { reader.releaseLock(); } catch { /* ignore */ }
+  }
+}
+
 type FetchLike = (url: string, init?: RequestInit) => Promise<Response>;
 
 export interface AiVisionDeps {
@@ -272,13 +345,12 @@ export async function requestAiVision(input: AiVisionInput, deps: AiVisionDeps =
     }
     let raw: string;
     try {
-      raw = await response.text();
+      raw = await readBoundedResponseText(response, MAX_UPSTREAM_RESPONSE_BYTES, controller.signal);
     } catch {
       if (timedOut || controller.signal.aborted) throw upstreamTimeout();
       throw upstreamFailure();
     }
     if (timedOut || controller.signal.aborted) throw upstreamTimeout();
-    if (raw.length > MAX_UPSTREAM_RESPONSE_CHARS) throw upstreamFailure();
     let payload: unknown;
     try {
       payload = JSON.parse(raw) as unknown;

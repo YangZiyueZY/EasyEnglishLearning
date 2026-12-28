@@ -6,7 +6,7 @@ import type {
   OnlineSource,
   ParsedEntry,
 } from './types.ts';
-import { fetchWithTimeout } from './http.ts';
+import { fetchWithTimeout, readBodyBuffer, MAX_HTML_BYTES, MAX_JSON_BYTES } from './http.ts';
 
 export const SOURCE_REFERERS: Record<OnlineSource, string> = {
   iciba: 'https://www.iciba.com/',
@@ -397,7 +397,7 @@ export async function fetchIcibaEntry(word: string): Promise<IcibaEntry | null> 
     },
   });
   if (!res.ok) return null;
-  const html = await res.text();
+  const html = (await readBodyBuffer(res, MAX_HTML_BYTES)).toString('utf8').replace(/^\uFEFF/, '');
   return parseIcibaHtml(html, word);
 }
 
@@ -412,7 +412,8 @@ export async function fetchYoudaoEntry(word: string): Promise<ParsedEntry | null
     },
   );
   if (!res.ok) return null;
-  const json: unknown = await res.json();
+  const raw = (await readBodyBuffer(res, MAX_JSON_BYTES)).toString('utf8').replace(/^\uFEFF/, '');
+  const json: unknown = JSON.parse(raw);
   return parseYoudaoJson(json, word);
 }
 
@@ -427,7 +428,8 @@ export async function fetchBaiduEntry(word: string): Promise<ParsedEntry | null>
     },
   );
   if (!res.ok) return null;
-  const json: unknown = await res.json();
+  const raw = (await readBodyBuffer(res, MAX_JSON_BYTES)).toString('utf8').replace(/^\uFEFF/, '');
+  const json: unknown = JSON.parse(raw);
   return parseBaiduSug(json, word);
 }
 

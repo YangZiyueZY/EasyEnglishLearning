@@ -1,7 +1,7 @@
 import { config } from './config.ts';
 import { initDb } from './db/client.ts';
 import { buildApp } from './app.ts';
-import { closePdfBrowser, warmUpPdf } from './pdf/render.ts';
+import { shutdownPdfBrowser, warmUpPdf } from './pdf/render.ts';
 import { warmUpWordbookManifest } from './services/wordbooks.ts';
 
 const db = initDb();
@@ -11,10 +11,21 @@ let closing = false;
 async function shutdown(): Promise<void> {
   if (closing) return;
   closing = true;
+  // Hard-exit fallback so a stuck connection or browser can never hang SIGTERM.
+  const forceTimer = setTimeout(() => process.exit(1), 5000);
+  if (typeof forceTimer.unref === 'function') forceTimer.unref();
   try {
-    await closePdfBrowser();
-    await app.close();
+    // Mark PDF shutdown immediately (no Chromium relaunch) while app.close()
+    // stops accepting new connections and drains in-flight requests.
+    await Promise.all([shutdownPdfBrowser(), app.close()]);
+  } catch (error) {
+    try {
+      app.log.error(error);
+    } catch {
+      /* logger may already be closed */
+    }
   } finally {
+    clearTimeout(forceTimer);
     try {
       db.close();
     } catch {
@@ -28,10 +39,12 @@ process.on('SIGTERM', () => { void shutdown(); });
 
 try {
   await app.listen({ port: config.port, host: config.host });
-  void warmUpPdf().then((ok) => {
-    if (ok) app.log.info('[pdf] Chromium ready');
-    else app.log.warn('[pdf] Chromium unavailable; PDF export will fall back to browser print');
-  });
+  if (config.pdfWarmup) {
+    void warmUpPdf().then((ok) => {
+      if (ok) app.log.info('[pdf] Chromium ready');
+      else app.log.warn('[pdf] Chromium unavailable; PDF export will fall back to browser print');
+    });
+  }
   void warmUpWordbookManifest(db).then((ok) => {
     if (ok) app.log.info('[wordbooks] manifest ready');
     else app.log.warn('[wordbooks] manifest unavailable; will retry on request');

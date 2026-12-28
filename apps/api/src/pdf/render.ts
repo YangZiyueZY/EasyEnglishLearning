@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium, type Browser, type Page } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import { config } from '../config.ts';
 
 export interface DailyPdfInput {
@@ -406,83 +406,330 @@ const CHROMIUM_ARGS = [
   '--font-render-hinting=none',
 ];
 
+export class PdfBusyError extends Error {
+  readonly code = 'PDF_BUSY' as const;
+  constructor(message = 'PDF 导出排队已满') {
+    super(message);
+    this.name = 'PdfBusyError';
+  }
+}
+
+export class PdfCancelledError extends Error {
+  readonly code = 'PDF_CANCELLED' as const;
+  constructor() {
+    super('PDF render cancelled before execution');
+    this.name = 'PdfCancelledError';
+  }
+}
+
+export function isPdfBusyError(error: unknown): boolean {
+  return error instanceof PdfBusyError || (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'PDF_BUSY');
+}
+
+export function isPdfCancelledError(error: unknown): boolean {
+  return error instanceof PdfCancelledError || (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'PDF_CANCELLED');
+}
+
+export interface PdfRenderOptions {
+  /** Abort signal used to skip queued work when the client disconnects. */
+  signal?: AbortSignal;
+}
+
 let cachedBrowser: Browser | null = null;
 let cachedPage: Page | null = null;
 let browserPromise: Promise<{ browser: Browser; page: Page }> | null = null;
-let renderChain: Promise<void> = Promise.resolve();
+interface QueuedRenderItem {
+  task: () => Promise<unknown>;
+  signal?: AbortSignal;
+  resolve: (value: unknown) => void;
+  reject: (reason: unknown) => void;
+  onAbort?: () => void;
+}
+const renderQueue: QueuedRenderItem[] = [];
+let pumpRunning = false;
+let queuedCount = 0;
+let runningCount = 0;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let closing = false;
+let closeDepth = 0;
+let closeChain: Promise<void> = Promise.resolve();
+let shutdownRequested = false;
+let generation = 0;
+const closingBrowsers = new WeakSet<Browser>();
 const PDF_WARMUP_HTML = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"></head><body><p>PDF warmup 英语 /ipa/</p></body></html>';
+
+/** Introspection for lifecycle tests and diagnostics. */
+export function getPdfRuntimeStats(): {
+  hasBrowser: boolean;
+  hasPage: boolean;
+  launching: boolean;
+  queued: number;
+  running: number;
+  idleTimerActive: boolean;
+  closing: boolean;
+  shutdownRequested: boolean;
+} {
+  return {
+    hasBrowser: cachedBrowser !== null,
+    hasPage: cachedPage !== null,
+    launching: browserPromise !== null && cachedBrowser === null,
+    queued: queuedCount,
+    running: runningCount,
+    idleTimerActive: idleTimer !== null,
+    closing,
+    shutdownRequested,
+  };
+}
+
+async function loadChromium(): Promise<typeof import('playwright-core').chromium> {
+  const mod = await import('playwright-core');
+  return mod.chromium;
+}
+
+function clearIdleTimer(): void {
+  if (idleTimer) {
+    clearTimeout(idleTimer);
+    idleTimer = null;
+  }
+}
+
+function scheduleIdleTimer(): void {
+  clearIdleTimer();
+  if (closing || shutdownRequested) return;
+  if (!cachedBrowser && !browserPromise) return;
+  const idleMs = Number(config.pdfBrowserIdleMs);
+  if (!Number.isFinite(idleMs) || idleMs <= 0) return;
+  idleTimer = setTimeout(() => {
+    idleTimer = null;
+    if (closing || shutdownRequested) return;
+    if (runningCount > 0 || queuedCount > 0) {
+      scheduleIdleTimer();
+      return;
+    }
+    void closePdfBrowser().catch(() => undefined);
+  }, idleMs);
+  if (typeof idleTimer.unref === 'function') idleTimer.unref();
+}
+
+function closeBrowserSafely(browser: Browser): Promise<void> {
+  if (closingBrowsers.has(browser)) return Promise.resolve();
+  closingBrowsers.add(browser);
+  try {
+    return Promise.resolve(browser.close()).then(() => undefined, () => undefined);
+  } catch {
+    return Promise.resolve();
+  }
+}
+
+function attachBrowserListeners(browser: Browser, page: Page): void {
+  browser.on('disconnected', () => {
+    if (cachedBrowser !== browser && cachedPage !== page) return;
+    if (cachedBrowser === browser) {
+      cachedBrowser = null;
+      browserPromise = null;
+    }
+    if (cachedPage === page) cachedPage = null;
+    if (cachedBrowser === null) clearIdleTimer();
+  });
+  page.on('close', () => {
+    if (cachedPage !== page) return;
+    // Close the old browser safely before a replacement can be launched.
+    void closePdfBrowser().catch(() => undefined);
+  });
+}
 
 async function launchPdfBrowser(): Promise<{ browser: Browser; page: Page }> {
   const executablePath = resolveChromiumExecutable();
   if (!executablePath) throw new Error('PDF_UNAVAILABLE: chromium executable not found');
+  const chromium = await loadChromium();
   const browser = await chromium.launch({ executablePath, headless: true, args: CHROMIUM_ARGS });
   try {
     const page = await browser.newPage();
     return { browser, page };
   } catch (error) {
-    try { await browser.close(); } catch { /* ignore */ }
+    await closeBrowserSafely(browser);
     throw error;
   }
 }
 
 async function getPdfPage(): Promise<Page> {
-  if (cachedBrowser && cachedBrowser.isConnected() && cachedPage && !cachedPage.isClosed()) return cachedPage;
-  cachedBrowser = null;
-  cachedPage = null;
-  if (!browserPromise) {
-    browserPromise = launchPdfBrowser()
-      .then(({ browser, page }) => {
-        cachedBrowser = browser;
-        cachedPage = page;
-        return { browser, page };
-      })
-      .catch((error) => {
-        browserPromise = null;
-        throw error;
-      });
+  if (shutdownRequested) throw new Error('PDF_UNAVAILABLE: browser shutdown in progress');
+  if (cachedBrowser && cachedBrowser.isConnected() && cachedPage && !cachedPage.isClosed()) {
+    return cachedPage;
   }
-  const { page } = await browserPromise;
+  if (closing) await closeChain;
+  if (shutdownRequested) throw new Error('PDF_UNAVAILABLE: browser shutdown in progress');
+  if (closing) throw new Error('PDF_UNAVAILABLE: browser is closing');
+
+  if (!browserPromise) {
+    const gen = generation;
+    const created = launchPdfBrowser().then(({ browser, page }) => {
+      if (gen !== generation || closing || shutdownRequested) {
+        void closeBrowserSafely(browser);
+        throw new Error('PDF_UNAVAILABLE: browser closed during launch');
+      }
+      cachedBrowser = browser;
+      cachedPage = page;
+      attachBrowserListeners(browser, page);
+      return { browser, page };
+    });
+    browserPromise = created;
+    created.catch(() => {
+      if (browserPromise === created) browserPromise = null;
+    });
+  }
+  const { browser, page } = await browserPromise;
+  if (!browser.isConnected() || page.isClosed()) {
+    throw new Error('PDF_UNAVAILABLE: browser disconnected before render');
+  }
   return page;
 }
 
-/** Launch Chromium ahead of the first PDF request (call once at server start). */
+function sanitizeWarmupError(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error);
+  return raw
+    .replace(/data:[^\s)]+/gi, '[data-url]')
+    .replace(/(authorization|token|api[_-]?key)=?[^\s,;]*/gi, '$1=[redacted]')
+    .slice(0, 500);
+}
+
+/** Launch Chromium ahead of the first PDF request (only when explicitly enabled). */
 export async function warmUpPdf(): Promise<boolean> {
-  if (config.isTest) return false;
+  if (config.isTest || !config.pdfWarmup) return false;
   try {
-    // Launching Chromium is not enough: the first Page.pdf() call also warms
-    // the print pipeline. Render a tiny document once so the first real PDF
-    // request does not pay that cost as well. Use the same queue as real
-    // requests so a concurrent first PDF cannot race the warm-up on the one
-    // reusable page.
     await enqueuePdf(async () => {
       const page = await getPdfPage();
       await renderHtmlToPdf(page, PDF_WARMUP_HTML);
     });
+    scheduleIdleTimer();
     return true;
-  } catch {
+  } catch (error) {
+    console.warn(`[pdf] Chromium warm-up failed: ${sanitizeWarmupError(error)}`);
+    await closePdfBrowser();
     return false;
   }
 }
 
-/** Close the reusable browser (call on server shutdown). */
-export async function closePdfBrowser(): Promise<void> {
-  const pending = browserPromise;
-  browserPromise = null;
-  let browser = cachedBrowser;
+/**
+ * Close the reusable browser and clear the idle timer. Sets closing while close
+ * is in flight so no new browser is started concurrently. Pass permanent: true
+ * during process shutdown to refuse any future launches.
+ */
+export function closePdfBrowser(options: { permanent?: boolean } = {}): Promise<void> {
+  if (options.permanent) shutdownRequested = true;
+  clearIdleTimer();
+  generation += 1;
+  const b = cachedBrowser;
   cachedBrowser = null;
   cachedPage = null;
-  if (!browser && pending) {
-    try { browser = (await pending).browser; } catch { browser = null; }
-  }
-  if (browser) {
-    try { await browser.close(); } catch { /* ignore */ }
-  }
+  const pending = browserPromise;
+  browserPromise = null;
+
+  closeDepth += 1;
+  closing = true;
+  const run = closeChain
+    .then(async () => {
+      const browsers = new Set<Browser>();
+      if (b) browsers.add(b);
+      if (pending) {
+        try {
+          const pair = await pending;
+          if (pair?.browser) browsers.add(pair.browser);
+        } catch {
+          /* launch failed or was aborted by close */
+        }
+      }
+      await Promise.all([...browsers].map((browser) => closeBrowserSafely(browser)));
+    })
+    .catch(() => undefined)
+    .then(() => {
+      closeDepth -= 1;
+      closing = closeDepth > 0;
+    });
+  closeChain = run;
+  return run;
 }
 
-function enqueuePdf<T>(task: () => Promise<T>): Promise<T> {
-  const run = renderChain.then(task, task);
-  renderChain = run.then(() => undefined, () => undefined);
-  return run;
+/** Permanent shutdown close: no Chromium relaunch is allowed afterwards. */
+export function shutdownPdfBrowser(): Promise<void> {
+  return closePdfBrowser({ permanent: true });
+}
+
+function maxQueueLength(): number {
+  const raw = Number(config.pdfMaxQueue);
+  if (!Number.isFinite(raw) || raw < 0) return 8;
+  return Math.floor(raw);
+}
+
+function pumpPdfQueue(): void {
+  if (pumpRunning) return;
+  pumpRunning = true;
+  void (async () => {
+    try {
+      for (;;) {
+        const item = renderQueue.shift();
+        if (!item) break;
+        queuedCount -= 1;
+        if (item.onAbort) item.signal?.removeEventListener('abort', item.onAbort);
+        if (item.signal?.aborted) {
+          item.reject(new PdfCancelledError());
+          continue;
+        }
+        runningCount += 1;
+        clearIdleTimer();
+        try {
+          item.resolve(await item.task());
+        } catch (error) {
+          item.reject(error);
+        } finally {
+          runningCount -= 1;
+          scheduleIdleTimer();
+        }
+      }
+    } finally {
+      pumpRunning = false;
+      if (renderQueue.length > 0) pumpPdfQueue();
+    }
+  })();
+}
+
+function enqueuePdf<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (shutdownRequested) {
+    return Promise.reject(new Error('PDF_UNAVAILABLE: browser shutdown in progress'));
+  }
+  if (signal?.aborted) {
+    return Promise.reject(new PdfCancelledError());
+  }
+  const limit = maxQueueLength();
+  // queuedCount only counts waiting tasks, never the currently running one.
+  if (queuedCount >= limit && !(queuedCount === 0 && runningCount === 0)) {
+    return Promise.reject(new PdfBusyError());
+  }
+  queuedCount += 1;
+  return new Promise<T>((resolve, reject) => {
+    const item: QueuedRenderItem = {
+      task: task as () => Promise<unknown>,
+      signal,
+      resolve: resolve as (value: unknown) => void,
+      reject,
+    };
+    if (signal) {
+      item.onAbort = () => {
+        // Only queued items have a removeEventListener registration; once
+        // running the item has been shifted out of renderQueue and its
+        // listener is removed before execution starts.
+        const idx = renderQueue.indexOf(item);
+        if (idx === -1) return;
+        renderQueue.splice(idx, 1);
+        queuedCount -= 1;
+        signal.removeEventListener('abort', item.onAbort!);
+        reject(new PdfCancelledError());
+      };
+      signal.addEventListener('abort', item.onAbort, { once: true });
+    }
+    renderQueue.push(item);
+    pumpPdfQueue();
+  });
 }
 
 async function renderHtmlToPdf(page: Page, html: string): Promise<Buffer> {
@@ -504,6 +751,7 @@ async function renderHtmlToPdf(page: Page, html: string): Promise<Buffer> {
 async function renderWithFreshBrowser(html: string): Promise<Buffer> {
   const executablePath = resolveChromiumExecutable();
   if (!executablePath) throw new Error('PDF_UNAVAILABLE: chromium executable not found');
+  const chromium = await loadChromium();
   let browser: Browser | null = null;
   try {
     browser = await chromium.launch({ executablePath, headless: true, args: CHROMIUM_ARGS });
@@ -511,33 +759,42 @@ async function renderWithFreshBrowser(html: string): Promise<Buffer> {
     return await renderHtmlToPdf(page, html);
   } finally {
     if (browser) {
-      try { await browser.close(); } catch { /* ignore */ }
+      await closeBrowserSafely(browser);
     }
   }
 }
 
 /**
  * Render the daily word sheet to an A4 PDF buffer using the system Chromium
- * through playwright-core (no browser download). Throws Error('PDF_UNAVAILABLE')
- * when Chromium is missing or rendering fails.
+ * through playwright-core (loaded dynamically, no browser download). Throws
+ * PdfBusyError when the queue is full and Error('PDF_UNAVAILABLE') on failure.
  */
-export async function renderDailyPdf(input: DailyPdfInput): Promise<Buffer> {
-  const html = buildDailyPdfHtml(input);
+export async function renderDailyPdf(input: DailyPdfInput, options: PdfRenderOptions = {}): Promise<Buffer> {
   try {
-    if (config.isTest) return await renderWithFreshBrowser(html);
-    // Keep one Chromium + one page alive: cold launch is expensive, while
-    // reusing the page makes subsequent PDFs take well under a second.
+    if (config.isTest) {
+      if (options.signal?.aborted) throw new PdfCancelledError();
+      const html = buildDailyPdfHtml(input);
+      return await renderWithFreshBrowser(html);
+    }
     return await enqueuePdf(async () => {
-      try {
-        const page = await getPdfPage();
-        return await renderHtmlToPdf(page, html);
-      } catch (error) {
-        // A crashed/closed page must not poison the next request.
-        await closePdfBrowser();
-        throw error;
+      // Build HTML only once a slot has been dequeued (never for rejected work).
+      const html = buildDailyPdfHtml(input);
+      let lastError: unknown;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (options.signal?.aborted) throw new PdfCancelledError();
+        try {
+          const page = await getPdfPage();
+          return await renderHtmlToPdf(page, html);
+        } catch (error) {
+          lastError = error;
+          await closePdfBrowser();
+          if (shutdownRequested || options.signal?.aborted) break;
+        }
       }
-    });
+      throw lastError ?? new Error('PDF render failed');
+    }, options.signal);
   } catch (error) {
+    if (isPdfBusyError(error) || isPdfCancelledError(error)) throw error;
     if (error instanceof Error && error.message.startsWith('PDF_UNAVAILABLE')) throw error;
     throw new Error('PDF_UNAVAILABLE', { cause: error });
   }

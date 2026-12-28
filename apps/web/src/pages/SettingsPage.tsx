@@ -49,7 +49,7 @@ const MOTION_OPTIONS: Array<{ value: MotionLevel; label: string; note: string }>
   { value: 'lively', label: '轻快', note: '更明显、更有节奏的动效' },
 ];
 
-interface PendingFont { fileName: string; format: FontFormat; sizeBytes: number; base64: string; }
+interface PendingFont { file: File; fileName: string; format: FontFormat; sizeBytes: number; }
 
 function fontExtensionOf(fileName: string): FontFormat | null {
   const ext = fileName.toLowerCase().split('.').pop() ?? '';
@@ -91,6 +91,7 @@ export function SettingsPage() {
   const [fontBusy, setFontBusy] = useState(false);
   const [fontFieldError, setFontFieldError] = useState<string | null>(null);
   const [pendingFont, setPendingFont] = useState<PendingFont | null>(null);
+  const [fontReading, setFontReading] = useState(false);
   const [fontConsent, setFontConsent] = useState(false);
   if (!user || !settings) return null;
   const aiImageEnabled = site?.features.aiImageRecognition !== false;
@@ -103,7 +104,7 @@ export function SettingsPage() {
     catch (e) { toast(e instanceof Error ? e.message : '保存设置失败', 'warn'); }
   }
 
-  async function handlePickFont(event: ChangeEvent<HTMLInputElement>) {
+  function handlePickFont(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     event.target.value = ''; // allow picking the same file again after cancelling
     if (!file) return;
@@ -125,23 +126,22 @@ export function SettingsPage() {
       setFontFieldError('字体文件超过 10 MB 上限（当前 ' + formatBytes(file.size) + '），请换用更小的字体文件。');
       return;
     }
-    try {
-      const base64 = await readFileBase64(file);
-      if (!base64) throw new Error('读取字体文件失败，请重试。');
-      setPendingFont({ fileName: file.name, format, sizeBytes: file.size, base64 });
-    } catch (e) {
-      setPendingFont(null);
-      setFontFieldError(e instanceof Error ? e.message : '读取字体文件失败，请重试。');
-    }
+    // 仅暂存 File 引用，选择阶段不生成长期常驻的 13MB Base64 字符串。
+    setPendingFont({ file, fileName: file.name, format, sizeBytes: file.size });
   }
 
   async function handleUploadFont() {
     if (!pendingFont || !fontConsent || fontBusy) return;
     const replacing = !!currentFont;
     setFontBusy(true);
+    setFontReading(true);
     setFontFieldError(null);
     try {
-      await uploadFont(pendingFont.fileName, pendingFont.base64);
+      const base64 = await readFileBase64(pendingFont.file);
+      if (!base64) throw new Error('读取字体文件失败，请重试。');
+      setFontReading(false);
+      // 后端 PUT /api/settings/font 只接收 { fileName, dataBase64 } JSON；base64 仅在上传作用域内存活。
+      await uploadFont(pendingFont.fileName, base64);
       setPendingFont(null);
       setFontConsent(false);
       toast(replacing ? '已替换账号字体并应用' : '账号字体已上传并应用', 'ok');
@@ -150,6 +150,7 @@ export function SettingsPage() {
       setFontFieldError(message);
       toast(message, 'warn');
     } finally {
+      setFontReading(false);
       setFontBusy(false);
     }
   }
@@ -391,7 +392,7 @@ export function SettingsPage() {
                   aria-busy={fontBusy || undefined}
                   onClick={() => void handleUploadFont()}
                 >
-                  {fontBusy ? '正在上传并校验字体…' : currentFont ? '上传并替换' : '上传并启用'}
+                  {fontBusy ? (fontReading ? '正在读取字体…' : '正在上传并校验字体…') : currentFont ? '上传并替换' : '上传并启用'}
                 </button>
               </div>
             )}

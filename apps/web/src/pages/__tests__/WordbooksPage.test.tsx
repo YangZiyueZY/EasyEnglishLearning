@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { WordbooksPage } from '../WordbooksPage';
 import { AuthProvider } from '../../auth/AuthContext';
@@ -210,4 +210,95 @@ describe('WordbooksPage 异步词库语义', () => {
     expect(headerOf(selectCall!, 'X-Requested-With')).toBe('easily-english');
     expect(fetchMock.mock.calls.some((call) => String(call[0]) === '/api/wordbooks/refresh')).toBe(false);
   }, TEST_TIMEOUT);
+});
+
+describe('WordbooksPage 后台轮询可见性与单在途', () => {
+  async function flush(ms: number) {
+    await vi.advanceTimersByTimeAsync(ms);
+    await Promise.resolve();
+  }
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('隐藏时清 timer 零请求，回前台 1 秒内补查一次且上一轮未完成不重入', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let visibility: DocumentVisibilityState = 'visible';
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+    const catalog = [catalogItem({ slug: 'ielts', title: '雅思核心', bankId: 2, status: 'downloading', updateAvailable: true })];
+    let listCalls = 0;
+    let slowRelease: (() => void) | null = null;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/me') return json(bootstrap);
+      if (url === '/api/site') return json(site);
+      if (url === '/api/wordbooks') {
+        listCalls += 1;
+        if (listCalls === 2) await new Promise<void>((resolve) => { slowRelease = resolve; });
+        return json(listResponse(catalog));
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      renderPage();
+      await screen.findByText('雅思核心', { selector: 'h3' });
+      await flush(50);
+      expect(listCalls).toBe(1);
+
+      // 隐藏页面并推进远超 3s 的时间：后台 0 请求
+      visibility = 'hidden';
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      await flush(30_000);
+      expect(listCalls).toBe(1);
+
+      // 回前台：1 秒内发起一次补查；请求未完成时不派生新的定时轮询
+      visibility = 'visible';
+      await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+      await flush(800);
+      expect(listCalls).toBe(2);
+      await flush(10_000);
+      expect(listCalls).toBe(2);
+      await act(async () => { slowRelease?.(); });
+      await flush(10);
+      // 补查完成后按 3s 间隔继续排程（仍是完成后才 setTimeout）
+      await flush(3100);
+      expect(listCalls).toBe(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('静默轮询失败不反复 toast，连续失败指数退避（3s -> 6s -> 12s）', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const catalog = [catalogItem({ slug: 'ielts', title: '雅思核心', bankId: 2, status: 'downloading' })];
+    let listCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url === '/api/auth/me') return json(bootstrap);
+      if (url === '/api/site') return json(site);
+      if (url === '/api/wordbooks') {
+        listCalls += 1;
+        if (listCalls > 1) throw new Error('network down');
+        return json(listResponse(catalog));
+      }
+      throw new Error('unexpected fetch: ' + url);
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    renderPage();
+    await screen.findByText('雅思核心', { selector: 'h3' });
+    await flush(50);
+    expect(listCalls).toBe(1);
+
+    await flush(3000);
+    expect(listCalls).toBe(2);
+    await flush(3000);
+    expect(listCalls).toBe(2); // 第 1 次失败后等待 6s，不会在 3s 后立刻重试
+    await flush(3000);
+    expect(listCalls).toBe(3);
+    await flush(6000);
+    expect(listCalls).toBe(3);
+    await flush(6000);
+    expect(listCalls).toBe(4);
+    expect(document.querySelectorAll('.toast-warn').length).toBe(0);
+  });
 });

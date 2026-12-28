@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
+import { Readable } from 'node:stream';
 import type { DB } from '../db/client.ts';
 import { config, ensureDir, resolveFromRoot } from '../config.ts';
 import { AppError, appError } from '../lib/errors.ts';
@@ -10,9 +11,10 @@ import type { BankApi, CatalogBook, ManifestInfo, SelectWordbookResponse, Wordbo
 import { bankWordCount, getAccessibleBank, mapBank } from './bankAccess.ts';
 import { ensureSettings } from './users.ts';
 import {
+  iterWordbookZipBatches,
   parseManifest,
   readManifest,
-  readWordbookZip,
+  WordbookZipError,
   type ManifestBook,
   type MappedWord,
   type WordbookManifestV2,
@@ -22,8 +24,49 @@ const META_MANIFEST_BODY = 'wordbook.manifest.body';
 const META_MANIFEST_ETAG = 'wordbook.manifest.etag';
 const META_MANIFEST_FETCHED_AT = 'wordbook.manifest.fetchedAt';
 const MAX_MANIFEST_BYTES = 1024 * 1024;
-const MAX_ZIP_BYTES = 256 * 1024 * 1024;
+const DEFAULT_MAX_ZIP_BYTES = 32 * 1024 * 1024;
+const WORD_IMPORT_BATCH_SIZE = 500;
 const STALE_DOWNLOAD_MESSAGE = '下载中断，请重试';
+
+function maxZipBytes(): number {
+  const value = Number(config.wordbookMaxZipBytes);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_MAX_ZIP_BYTES;
+}
+
+function importConcurrencyLimit(): number {
+  const value = Number(config.wordbookImportConcurrency);
+  return Number.isFinite(value) && value > 0 ? Math.max(1, Math.floor(value)) : 2;
+}
+
+/**
+ * Process-wide bounded semaphore for wordbook download + import jobs across
+ * different slugs. Permits are handed off directly in releaseImportPermit()
+ * (active count is not decremented on handoff), preventing over-admission races.
+ */
+const importSemaphore: { active: number; queue: Array<() => void> } = { active: 0, queue: [] };
+
+async function acquireImportPermit(): Promise<void> {
+  if (importSemaphore.active < importConcurrencyLimit()) {
+    importSemaphore.active += 1;
+    return;
+  }
+  await new Promise<void>((resolve) => importSemaphore.queue.push(resolve));
+}
+
+function releaseImportPermit(): void {
+  const next = importSemaphore.queue.shift();
+  if (next) next();
+  else importSemaphore.active -= 1;
+}
+
+async function withImportPermit<T>(fn: () => Promise<T>): Promise<T> {
+  await acquireImportPermit();
+  try {
+    return await fn();
+  } finally {
+    releaseImportPermit();
+  }
+}
 
 type ManifestSource = 'remote' | 'cache' | 'local';
 type CatalogStatus = 'idle' | 'downloading' | 'ready' | 'failed';
@@ -125,6 +168,36 @@ function curlFetchBuffer(url: string, timeoutMs: number, maxBytes: number, accep
 }
 
 /**
+ * Stream curl output into a file (-o) so multi-megabyte zip archives are never
+ * buffered in stdout memory. Still passes an argv array (no shell).
+ */
+function curlFetchToFile(url: string, destPath: string, timeoutMs: number, maxBytes: number, accept: string): Promise<void> {
+  const args = [
+    '-fsSL',
+    '--max-time', String(Math.max(1, Math.ceil(timeoutMs / 1000))),
+    '--max-filesize', String(maxBytes),
+    '-H', `Accept: ${accept}`,
+    '-H', 'User-Agent: EasilyEnglish/0.1',
+    '-o', destPath,
+    url,
+  ];
+  return new Promise((resolve, reject) => {
+    execFile(
+      'curl',
+      args,
+      { timeout: timeoutMs + 5_000, maxBuffer: 256 * 1024, encoding: 'utf8' },
+      (error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve();
+      },
+    );
+  });
+}
+
+/**
  * Only retry with curl for transport-level failures (the raw.githubusercontent
  * TLS reset case). HTTP errors, aborted requests and invalid payloads should
  * keep their existing failure/fallback semantics (cache/local manifest).
@@ -213,21 +286,67 @@ async function fetchRemoteManifest(
 // Catalog reconciliation / sync
 // ---------------------------------------------------------------------------
 
-function reconcileLocalOfficialBanks(db: DB, nowIso: string): void {
-  let localManifest: WordbookManifestV2 | null = null;
+interface CatalogSyncFields {
+  title: string;
+  description: string;
+  source_book_id: string | null;
+  sort_order: number;
+  version: string;
+  zip_url: string;
+  sha256: string;
+  file_size: number;
+  word_count: number;
+}
+
+function catalogSyncFields(book: ManifestBook): CatalogSyncFields {
+  return {
+    title: book.title,
+    description: book.description ?? '',
+    source_book_id: book.sourceBookId ?? null,
+    sort_order: book.sortOrder ?? 0,
+    version: book.version,
+    zip_url: book.zipUrl,
+    sha256: book.sha256,
+    file_size: book.fileSize,
+    word_count: book.wordCount,
+  };
+}
+
+function catalogFieldsDiffer(row: CatalogRow, fields: CatalogSyncFields): boolean {
+  return (
+    row.title !== fields.title
+    || row.description !== fields.description
+    || (row.source_book_id ?? null) !== fields.source_book_id
+    || Number(row.sort_order) !== fields.sort_order
+    || row.version !== fields.version
+    || row.zip_url !== fields.zip_url
+    || row.sha256 !== fields.sha256
+    || Number(row.file_size) !== fields.file_size
+    || Number(row.word_count) !== fields.word_count
+  );
+}
+
+function getLocalBySlugLazy(): Map<string, ManifestBook> {
+  const map = new Map<string, ManifestBook>();
   try {
-    localManifest = readManifest();
+    const local = readManifest();
+    for (const book of local.books) map.set(book.slug, book);
   } catch {
-    localManifest = null;
+    /* local manifest optional */
   }
-  const localBySlug = new Map<string, ManifestBook>();
-  if (localManifest) {
-    for (const book of localManifest.books) localBySlug.set(book.slug, book);
-  }
+  return map;
+}
+
+function reconcileLocalOfficialBanks(db: DB, nowIso: string): void {
   const banks = db.prepare("SELECT * FROM banks WHERE kind = 'official'").all() as BankRow[];
+  if (banks.length === 0) return;
   const selectCatalog = db.prepare('SELECT * FROM wordbook_catalog WHERE slug = ?');
+  let localBySlug: Map<string, ManifestBook> | null = null;
+  const localMap = (): Map<string, ManifestBook> => {
+    if (!localBySlug) localBySlug = getLocalBySlugLazy();
+    return localBySlug;
+  };
   for (const bank of banks) {
-    const book = localBySlug.get(bank.slug);
     const catalog = selectCatalog.get(bank.slug) as CatalogRow | undefined;
     if (catalog) {
       if (catalog.bank_id === null) {
@@ -236,13 +355,15 @@ function reconcileLocalOfficialBanks(db: DB, nowIso: string): void {
           `UPDATE wordbook_catalog
            SET bank_id = ?, status = ?, downloaded_at = COALESCE(downloaded_at, ?),
                last_error = CASE WHEN ? = 1 THEN NULL ELSE last_error END, updated_at = ?
-           WHERE slug = ?`,
+           WHERE slug = ? AND bank_id IS NULL`,
         ).run(bank.id, promote ? 'ready' : catalog.status, nowIso, promote ? 1 : 0, nowIso, bank.slug);
       }
-      if ((bank.version === null || bank.version === undefined) && book) {
-        db.prepare('UPDATE banks SET version = ? WHERE id = ?').run(book.version, bank.id);
+      if (bank.version === null || bank.version === undefined) {
+        const book = localMap().get(bank.slug);
+        if (book) db.prepare('UPDATE banks SET version = ? WHERE id = ? AND version IS NULL').run(book.version, bank.id);
       }
     } else {
+      const book = localMap().get(bank.slug);
       const actual = bankWordCount(db, bank.id);
       const version = book?.version ?? bank.version ?? 'local';
       db.prepare(
@@ -263,16 +384,22 @@ function reconcileLocalOfficialBanks(db: DB, nowIso: string): void {
 }
 
 function syncCatalogFromManifest(db: DB, manifest: WordbookManifestV2, manifestFetchedAt: string, nowIso: string): void {
-  const upsert = db.prepare(
+  const selectRow = db.prepare('SELECT * FROM wordbook_catalog WHERE slug = ?');
+  const insertRow = db.prepare(
     `INSERT INTO wordbook_catalog (
        slug, title, description, source_book_id, sort_order, version, zip_url, sha256,
        file_size, word_count, status, bank_id, last_error, downloaded_at, manifest_fetched_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, NULL, NULL, ?, ?)
-     ON CONFLICT(slug) DO UPDATE SET
-       title = excluded.title, description = excluded.description, source_book_id = excluded.source_book_id,
-       sort_order = excluded.sort_order, version = excluded.version, zip_url = excluded.zip_url,
-       sha256 = excluded.sha256, file_size = excluded.file_size, word_count = excluded.word_count,
-       manifest_fetched_at = excluded.manifest_fetched_at, updated_at = excluded.updated_at`,
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'idle', NULL, NULL, NULL, ?, ?)`,
+  );
+  const updateFull = db.prepare(
+    `UPDATE wordbook_catalog
+     SET title = ?, description = ?, source_book_id = ?, sort_order = ?, version = ?,
+         zip_url = ?, sha256 = ?, file_size = ?, word_count = ?,
+         manifest_fetched_at = ?, updated_at = ?
+     WHERE slug = ?`,
+  );
+  const updateFetchedAtOnly = db.prepare(
+    'UPDATE wordbook_catalog SET manifest_fetched_at = ? WHERE slug = ?',
   );
   const selectBank = db.prepare("SELECT id FROM banks WHERE slug = ? AND kind = 'official'");
   const link = db.prepare(
@@ -284,28 +411,129 @@ function syncCatalogFromManifest(db: DB, manifest: WordbookManifestV2, manifestF
      WHERE slug = ? AND bank_id IS NULL`,
   );
   for (const book of manifest.books) {
-    upsert.run(
-      book.slug, book.title, book.description ?? '', book.sourceBookId ?? null, book.sortOrder ?? 0,
-      book.version, book.zipUrl, book.sha256, book.fileSize, book.wordCount, manifestFetchedAt, nowIso,
-    );
-    const bank = selectBank.get(book.slug) as { id: number } | undefined;
-    if (bank) link.run(bank.id, nowIso, nowIso, book.slug);
+    const fields = catalogSyncFields(book);
+    const existing = selectRow.get(book.slug) as CatalogRow | undefined;
+    if (!existing) {
+      insertRow.run(
+        book.slug, fields.title, fields.description, fields.source_book_id, fields.sort_order,
+        fields.version, fields.zip_url, fields.sha256, fields.file_size, fields.word_count,
+        manifestFetchedAt, nowIso,
+      );
+    } else if (catalogFieldsDiffer(existing, fields)) {
+      updateFull.run(
+        fields.title, fields.description, fields.source_book_id, fields.sort_order, fields.version,
+        fields.zip_url, fields.sha256, fields.file_size, fields.word_count,
+        manifestFetchedAt, nowIso, book.slug,
+      );
+    } else if (existing.manifest_fetched_at !== manifestFetchedAt) {
+      // Only the fetch timestamp moved (e.g. 304 revalidation): keep updated_at stable.
+      updateFetchedAtOnly.run(manifestFetchedAt, book.slug);
+    }
+    if (!existing || existing.bank_id === null || existing.bank_id === undefined) {
+      const bank = selectBank.get(book.slug) as { id: number } | undefined;
+      if (bank) link.run(bank.id, nowIso, nowIso, book.slug);
+    }
   }
   // Drop never-downloaded ghost rows that are no longer listed by the active manifest;
   // rows linked to a downloaded bank are kept so old/offline banks stay usable.
   const slugs = manifest.books.map((book) => book.slug);
   if (slugs.length > 0) {
-    const placeholders = slugs.map(() => '?').join(', ');
-    db.prepare(`DELETE FROM wordbook_catalog WHERE bank_id IS NULL AND slug NOT IN (${placeholders})`).run(...slugs);
+    const keep = new Set(slugs);
+    const stale = (db.prepare('SELECT slug FROM wordbook_catalog WHERE bank_id IS NULL').all() as Array<{ slug: string }>)
+      .map((row) => row.slug)
+      .filter((slug) => !keep.has(slug));
+    if (stale.length > 0) {
+      const placeholders = stale.map(() => '?').join(', ');
+      db.prepare(`DELETE FROM wordbook_catalog WHERE bank_id IS NULL AND slug IN (${placeholders})`).run(...stale);
+    }
   }
 }
 
+/**
+ * Read-only check: does prepareCatalog have any actual row write to perform?
+ * When false, callers skip opening even an IMMEDIATE write transaction.
+ */
+function catalogNeedsSync(db: DB, manifest: WordbookManifestV2, manifestFetchedAt: string): boolean {
+  const selectRow = db.prepare('SELECT * FROM wordbook_catalog WHERE slug = ?');
+  const selectBank = db.prepare("SELECT id FROM banks WHERE slug = ? AND kind = 'official'");
+
+  const officialBanks = db.prepare('SELECT slug, version FROM banks WHERE kind = ?').all('official') as Array<{ slug: string; version: string | null }>;
+  let localMap: Map<string, ManifestBook> | null = null;
+  for (const bank of officialBanks) {
+    const cat = selectRow.get(bank.slug) as CatalogRow | undefined;
+    if (!cat || cat.bank_id === null || cat.bank_id === undefined) return true;
+    if (bank.version === null || bank.version === undefined) {
+      if (!localMap) localMap = getLocalBySlugLazy();
+      if (localMap.has(bank.slug)) return true;
+    }
+  }
+
+  for (const book of manifest.books) {
+    const cat = selectRow.get(book.slug) as CatalogRow | undefined;
+    if (!cat) return true;
+    if (catalogFieldsDiffer(cat, catalogSyncFields(book))) return true;
+    if (cat.manifest_fetched_at !== manifestFetchedAt) return true;
+    if ((cat.bank_id === null || cat.bank_id === undefined) && selectBank.get(book.slug)) return true;
+  }
+
+  const slugs = manifest.books.map((book) => book.slug);
+  if (slugs.length > 0) {
+    const keep = new Set(slugs);
+    const unlinked = db.prepare('SELECT slug FROM wordbook_catalog WHERE bank_id IS NULL').all() as Array<{ slug: string }>;
+    if (unlinked.some((row) => !keep.has(row.slug))) return true;
+  }
+  return false;
+}
+
 function prepareCatalog(db: DB, manifest: WordbookManifestV2, manifestFetchedAt: string, nowIso: string): void {
+  if (!catalogNeedsSync(db, manifest, manifestFetchedAt)) return;
   const tx = db.transaction(() => {
     reconcileLocalOfficialBanks(db, nowIso);
     syncCatalogFromManifest(db, manifest, manifestFetchedAt, nowIso);
   });
   tx.immediate();
+}
+
+// ---------------------------------------------------------------------------
+// Module-level parsed manifest cache (at most 2 parsed manifests resident)
+// ---------------------------------------------------------------------------
+
+interface ParsedManifestCacheEntry {
+  key: string;
+  manifest: WordbookManifestV2;
+}
+
+const parsedManifestCache: ParsedManifestCacheEntry[] = [];
+
+function manifestCacheKey(body: string, etag: string | null, fetchedAt: string): string {
+  // FNV-1a hash avoids re-hashing with crypto overhead while still detecting
+  // same-length body edits if etag/fetchedAt were reused.
+  let h = 0x811c9dc5;
+  for (let i = 0; i < body.length; i += 1) {
+    h ^= body.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${etag ?? ''}|${fetchedAt}|${body.length}|${(h >>> 0).toString(16)}`;
+}
+
+function rememberParsedManifest(key: string, manifest: WordbookManifestV2): void {
+  const existingIndex = parsedManifestCache.findIndex((entry) => entry.key === key);
+  if (existingIndex >= 0) parsedManifestCache.splice(existingIndex, 1);
+  parsedManifestCache.unshift({ key, manifest });
+  if (parsedManifestCache.length > 2) parsedManifestCache.length = 2;
+}
+
+function getParsedCachedManifest(body: string, etag: string | null, fetchedAt: string): WordbookManifestV2 | null {
+  const key = manifestCacheKey(body, etag, fetchedAt);
+  const cached = parsedManifestCache.find((entry) => entry.key === key);
+  if (cached) return cached.manifest;
+  try {
+    const parsed = parseManifest(body);
+    rememberParsedManifest(key, parsed);
+    return parsed;
+  } catch {
+    return null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -318,11 +546,7 @@ export async function resolveManifest(db: DB, now: Date, force: boolean): Promis
   const cache = readManifestCache(db);
   let cachedManifest: WordbookManifestV2 | null = null;
   if (cache) {
-    try {
-      cachedManifest = parseManifest(cache.body);
-    } catch {
-      cachedManifest = null;
-    }
+    cachedManifest = getParsedCachedManifest(cache.body, cache.etag, cache.fetchedAt);
   }
   const ttl = Number.isFinite(config.wordbookManifestTtlMs) ? Math.max(0, config.wordbookManifestTtlMs) : 0;
   const age = cache ? now.getTime() - Date.parse(cache.fetchedAt) : Number.NaN;
@@ -346,6 +570,7 @@ export async function resolveManifest(db: DB, now: Date, force: boolean): Promis
         if (!cache || !cachedManifest) throw new Error('远程返回 304 但没有可用缓存');
         if (response.etag) setMeta(db, META_MANIFEST_ETAG, response.etag);
         setMeta(db, META_MANIFEST_FETCHED_AT, nowIso);
+        rememberParsedManifest(manifestCacheKey(cache.body, response.etag ?? cache.etag, nowIso), cachedManifest);
         prepareCatalog(db, cachedManifest, nowIso, nowIso);
         return {
           manifest: cachedManifest,
@@ -357,6 +582,7 @@ export async function resolveManifest(db: DB, now: Date, force: boolean): Promis
       const body = response.body ?? '';
       const manifest = parseManifest(body);
       writeManifestCache(db, body, response.etag, nowIso);
+      rememberParsedManifest(manifestCacheKey(body, response.etag, nowIso), manifest);
       prepareCatalog(db, manifest, nowIso, nowIso);
       return {
         manifest,
@@ -575,7 +801,55 @@ export function resolveRelativeZipUrl(zipUrl: string, manifestUrl: string): stri
   return new URL(zipUrl, manifestUrl).toString();
 }
 
-async function fetchZipBuffer(url: string, timeoutMs: number): Promise<Buffer> {
+class ZipSizeLimitError extends Error {
+  constructor(message = '词库文件过大') {
+    super(message);
+    this.name = 'ZipSizeLimitError';
+  }
+}
+
+interface FileIntegrity {
+  size: number;
+  sha256: string;
+}
+
+async function hashLocalFileStream(filePath: string, maxBytes: number): Promise<FileIntegrity> {
+  const hash = createHash('sha256');
+  let size = 0;
+  for await (const chunk of fs.createReadStream(filePath, { highWaterMark: 1024 * 1024 })) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+    size += buf.length;
+    if (size > maxBytes) throw new ZipSizeLimitError();
+    hash.update(buf);
+  }
+  return { size, sha256: hash.digest('hex') };
+}
+
+async function copyAndHashLocalFile(srcPath: string, partPath: string, maxBytes: number): Promise<FileIntegrity> {
+  const stat = fs.statSync(srcPath);
+  if (stat.size > maxBytes) throw new ZipSizeLimitError();
+  const hash = createHash('sha256');
+  let size = 0;
+  const fd = fs.openSync(partPath, 'w');
+  try {
+    for await (const chunk of fs.createReadStream(srcPath, { highWaterMark: 1024 * 1024 })) {
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+      size += buf.length;
+      if (size > maxBytes) throw new ZipSizeLimitError();
+      hash.update(buf);
+      fs.writeSync(fd, buf);
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return { size, sha256: hash.digest('hex') };
+}
+
+/**
+ * Stream a remote zip straight into its .part file while hashing SHA-256 and
+ * enforcing maxBytes incrementally. Never holds the archive in memory.
+ */
+async function fetchZipToFile(url: string, partPath: string, timeoutMs: number, maxBytes: number): Promise<FileIntegrity> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -586,18 +860,49 @@ async function fetchZipBuffer(url: string, timeoutMs: number): Promise<Buffer> {
         headers: { accept: 'application/zip, application/octet-stream, */*' },
       });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const lengthHeader = Number(response.headers.get('content-length'));
-      if (Number.isFinite(lengthHeader) && lengthHeader > MAX_ZIP_BYTES) throw new Error('词库文件过大');
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.length > MAX_ZIP_BYTES) throw new Error('词库文件过大');
-      return buffer;
+      const lengthHeader = response.headers.get('content-length');
+      if (lengthHeader !== null) {
+        const declared = Number(lengthHeader);
+        if (Number.isFinite(declared) && declared > maxBytes) throw new ZipSizeLimitError();
+      }
+      if (!response.body) throw new Error('词库响应内容为空');
+      const hash = createHash('sha256');
+      let size = 0;
+      const fd = fs.openSync(partPath, 'w');
+      try {
+        const stream = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>);
+        for await (const chunk of stream) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+          size += buf.length;
+          if (size > maxBytes) throw new ZipSizeLimitError();
+          hash.update(buf);
+          fs.writeSync(fd, buf);
+        }
+      } finally {
+        fs.closeSync(fd);
+      }
+      return { size, sha256: hash.digest('hex') };
     } catch (fetchError) {
+      try {
+        fs.rmSync(partPath, { force: true });
+      } catch {
+        /* ignore */
+      }
+      if (fetchError instanceof ZipSizeLimitError) {
+        controller.abort();
+        throw fetchError;
+      }
       if (!shouldTryCurlFallback(fetchError)) throw fetchError;
       try {
-        const buffer = await curlFetchBuffer(url, timeoutMs, MAX_ZIP_BYTES, 'application/zip, application/octet-stream, */*');
-        if (buffer.length > MAX_ZIP_BYTES) throw new Error('词库文件过大');
-        return buffer;
+        await curlFetchToFile(url, partPath, timeoutMs, maxBytes, 'application/zip, application/octet-stream, */*');
+        return await hashLocalFileStream(partPath, maxBytes);
       } catch (curlError) {
+        try {
+          fs.rmSync(partPath, { force: true });
+        } catch {
+          /* ignore */
+        }
+        if (curlError instanceof ZipSizeLimitError) throw curlError;
         if (!config.isTest) {
           console.error('[wordbooks] manifest curl fallback failed', { url, error: errorMessage(curlError) });
         }
@@ -609,22 +914,35 @@ async function fetchZipBuffer(url: string, timeoutMs: number): Promise<Buffer> {
   }
 }
 
-async function obtainZipBuffer(book: ManifestBook, resolved: ResolvedManifest): Promise<Buffer> {
+async function obtainZipToFile(book: ManifestBook, resolved: ResolvedManifest, partPath: string): Promise<FileIntegrity> {
+  const maxBytes = maxZipBytes();
+  if (book.fileSize > maxBytes) throw new ZipSizeLimitError();
   const target = resolveZipTarget(book.zipUrl, resolved.manifestUrl);
   let downloadError: string | null = null;
   if (target.kind === 'url') {
     try {
-      return await fetchZipBuffer(target.value, downloadTimeoutMs());
+      return await fetchZipToFile(target.value, partPath, downloadTimeoutMs(), maxBytes);
     } catch (error) {
+      try {
+        fs.rmSync(partPath, { force: true });
+      } catch {
+        /* ignore */
+      }
       downloadError = errorMessage(error);
     }
   }
   // Local seed fallback (also covers offline/development with a cached remote manifest).
   for (const candidate of localZipCandidates(book.zipUrl)) {
     try {
-      if (fs.existsSync(candidate)) return fs.readFileSync(candidate);
+      if (!fs.existsSync(candidate)) continue;
+      return await copyAndHashLocalFile(candidate, partPath, maxBytes);
     } catch (error) {
-      if (!downloadError) downloadError = errorMessage(error);
+      try {
+        fs.rmSync(partPath, { force: true });
+      } catch {
+        /* ignore */
+      }
+      downloadError = errorMessage(error);
     }
   }
   throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', undefined, {
@@ -632,7 +950,7 @@ async function obtainZipBuffer(book: ManifestBook, resolved: ResolvedManifest): 
   });
 }
 
-function importBookIntoBank(db: DB, book: ManifestBook, words: MappedWord[], nowIso: string): number {
+function importBookIntoBank(db: DB, book: ManifestBook, zipPath: string, nowIso: string): number {
   const tx = db.transaction((): number => {
     const existingBank = db.prepare('SELECT * FROM banks WHERE slug = ?').get(book.slug) as BankRow | undefined;
     if (existingBank && existingBank.kind !== 'official') {
@@ -670,29 +988,40 @@ function importBookIntoBank(db: DB, book: ManifestBook, words: MappedWord[], now
          memory_note = ?, audio_us_param = ?, audio_uk_param = ? WHERE id = ?`,
     );
     const seen = new Set<string>();
-    for (const word of words) {
-      if (seen.has(word.normalized)) continue;
-      seen.add(word.normalized);
-      const definitionsJson = JSON.stringify(word.definitions ?? []);
-      const examplesJson = JSON.stringify(word.examples ?? []);
-      const synonymsJson = JSON.stringify(word.synonyms ?? []);
-      const phrasesJson = JSON.stringify(word.phrases ?? []);
-      const existingId = idByNormalized.get(word.normalized);
-      if (existingId !== undefined) {
-        // Upsert by normalized headword: keep word id, progress and enrichment fields.
-        updateWord.run(
-          word.rank, word.headword, word.phoneticUs, word.phoneticUk, word.meaningZh, word.pos,
-          definitionsJson, examplesJson, synonymsJson, phrasesJson, word.memoryNote,
-          word.audioUsParam, word.audioUkParam, existingId,
-        );
-      } else {
-        const info = insertWord.run(
-          bankId, word.rank, word.headword, word.normalized, word.phoneticUs, word.phoneticUk,
-          word.meaningZh, word.pos, definitionsJson, examplesJson, synonymsJson, phrasesJson,
-          word.memoryNote, word.audioUsParam, word.audioUkParam, nowIso,
-        );
-        idByNormalized.set(word.normalized, Number(info.lastInsertRowid));
+    let mappedTotal = 0;
+    const batches = iterWordbookZipBatches(zipPath, WORD_IMPORT_BATCH_SIZE);
+    let step = batches.next();
+    while (!step.done) {
+      const words: MappedWord[] = step.value;
+      for (const word of words) {
+        mappedTotal += 1;
+        if (seen.has(word.normalized)) continue;
+        seen.add(word.normalized);
+        const definitionsJson = JSON.stringify(word.definitions ?? []);
+        const examplesJson = JSON.stringify(word.examples ?? []);
+        const synonymsJson = JSON.stringify(word.synonyms ?? []);
+        const phrasesJson = JSON.stringify(word.phrases ?? []);
+        const existingId = idByNormalized.get(word.normalized);
+        if (existingId !== undefined) {
+          // Upsert by normalized headword: keep word id, progress and enrichment fields.
+          updateWord.run(
+            word.rank, word.headword, word.phoneticUs, word.phoneticUk, word.meaningZh, word.pos,
+            definitionsJson, examplesJson, synonymsJson, phrasesJson, word.memoryNote,
+            word.audioUsParam, word.audioUkParam, existingId,
+          );
+        } else {
+          const info = insertWord.run(
+            bankId, word.rank, word.headword, word.normalized, word.phoneticUs, word.phoneticUk,
+            word.meaningZh, word.pos, definitionsJson, examplesJson, synonymsJson, phrasesJson,
+            word.memoryNote, word.audioUsParam, word.audioUkParam, nowIso,
+          );
+          idByNormalized.set(word.normalized, Number(info.lastInsertRowid));
+        }
       }
+      step = batches.next();
+    }
+    if (mappedTotal === 0) {
+      throw appError(502, 'WORD_BOOK_INVALID', '词库压缩包中没有有效单词');
     }
     // Words that existed before but are absent from the new source are intentionally kept.
 
@@ -734,45 +1063,36 @@ async function downloadAndImport(
   const cacheDir = path.join(config.wordbookCacheDir, safeSegment(slug), safeSegment(book.version));
   const finalPath = path.join(cacheDir, zipFileName(book.zipUrl));
   const partPath = `${finalPath}.part`;
-  let tempPresent = false;
   try {
     db.prepare("UPDATE wordbook_catalog SET status = 'downloading', last_error = NULL, updated_at = ? WHERE slug = ?").run(nowIso, slug);
     try {
       ensureDir(cacheDir);
+      fs.rmSync(partPath, { force: true });
     } catch (error) {
       throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', '无法创建词库缓存目录', { reason: truncate(errorMessage(error), 300) });
     }
-    const buffer = await obtainZipBuffer(book, resolved);
+    let integrity: FileIntegrity;
+    try {
+      integrity = await obtainZipToFile(book, resolved, partPath);
+    } catch (error) {
+      if (error instanceof ZipSizeLimitError) {
+        throw appError(502, 'WORD_BOOK_INVALID', '词库文件过大', { reason: errorMessage(error) });
+      }
+      throw error;
+    }
 
     // Validate size + SHA-256 before touching the database.
-    if (buffer.length !== book.fileSize) {
-      throw appError(502, 'WORD_BOOK_INVALID', `词库文件大小不符（期望 ${book.fileSize}，实际 ${buffer.length}）`);
+    if (integrity.size !== book.fileSize) {
+      throw appError(502, 'WORD_BOOK_INVALID', `词库文件大小不符（期望 ${book.fileSize}，实际 ${integrity.size}）`);
     }
-    const sha256 = createHash('sha256').update(buffer).digest('hex');
-    if (sha256.toLowerCase() !== book.sha256.toLowerCase()) {
+    if (integrity.sha256.toLowerCase() !== book.sha256.toLowerCase()) {
       throw appError(502, 'WORD_BOOK_INVALID', '词库文件 SHA-256 校验失败');
     }
-    try {
-      fs.writeFileSync(partPath, buffer);
-      tempPresent = true;
-    } catch (error) {
-      throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', '词库文件写入缓存失败', { reason: truncate(errorMessage(error), 300) });
-    }
-    let parsed: { words: MappedWord[]; skipped: number };
-    try {
-      parsed = readWordbookZip(partPath);
-    } catch (error) {
-      throw appError(502, 'WORD_BOOK_INVALID', '词库压缩包无法解析', { reason: truncate(errorMessage(error), 300) });
-    }
-    if (!parsed.words || parsed.words.length === 0) {
-      throw appError(502, 'WORD_BOOK_INVALID', '词库压缩包中没有有效单词');
-    }
-    // 1) Transactional import/update of banks + words; a failure rolls back and keeps the previous bank data.
-    const bankId = importBookIntoBank(db, book, parsed.words, nowIso);
+    // 1) Transactional import/update of banks + words in batches; a failure rolls back and keeps the previous bank data.
+    const bankId = importBookIntoBank(db, book, partPath, nowIso);
     // 2) Atomically move the validated archive into its final cache path.
     try {
       fs.renameSync(partPath, finalPath);
-      tempPresent = false;
     } catch (error) {
       throw appError(502, 'WORD_BOOK_DOWNLOAD_FAILED', '词库文件保存失败', { reason: truncate(errorMessage(error), 300) });
     }
@@ -783,12 +1103,10 @@ async function downloadAndImport(
     ).run(nowIso, nowIso, nowIso, slug);
     return { bankId };
   } catch (error) {
-    if (tempPresent) {
-      try {
-        fs.rmSync(partPath, { force: true });
-      } catch {
-        /* ignore */
-      }
+    try {
+      fs.rmSync(partPath, { force: true });
+    } catch {
+      /* ignore */
     }
     try {
       db.prepare("UPDATE wordbook_catalog SET status = 'failed', last_error = ?, updated_at = ? WHERE slug = ?").run(
@@ -796,6 +1114,9 @@ async function downloadAndImport(
       );
     } catch {
       /* ignore catalog update errors */
+    }
+    if (error instanceof WordbookZipError) {
+      throw appError(502, 'WORD_BOOK_INVALID', '词库压缩包无法解析', { reason: truncate(errorMessage(error), 300) });
     }
     if (error instanceof AppError) throw error;
     // Unexpected import/fs failure: keep the contract's 502 code and expose the reason in details.
@@ -844,7 +1165,9 @@ export async function selectWordbook(db: DB, user: UserRow, slug: string, now: D
     const inFlight = getInFlight(db);
     let pending = inFlight.get(slug);
     if (!pending) {
-      pending = downloadAndImport(db, book, resolved, slug, now);
+      // Same-slug singleflight sits outside the global import semaphore: callers
+      // for the same slug share one queued/running job and one permit.
+      pending = withImportPermit(() => downloadAndImport(db, book, resolved, slug, now));
       inFlight.set(slug, pending);
       const clear = (): void => {
         if (inFlight.get(slug) === pending) inFlight.delete(slug);

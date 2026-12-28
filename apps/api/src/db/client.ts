@@ -15,11 +15,17 @@ export function openDb(dbPath: string = config.databasePath): DB {
   db.pragma('journal_mode = WAL');
   db.pragma('foreign_keys = ON');
   db.pragma('busy_timeout = 5000');
-  // Local/LAN workload: keep the compact wordbook tables hot and avoid
-  // spilling temporary sort/search results to disk.
-  db.pragma('cache_size = -65536');
-  db.pragma('mmap_size = 268435456');
-  db.pragma('temp_store = MEMORY');
+  // Local/LAN workload: keep cache/mmap bounded via config instead of a fixed
+  // 64 MiB page cache + 256 MiB mmap window per connection.
+  const cacheKb = Number.isFinite(config.sqliteCacheKb) ? Math.max(1024, Math.trunc(config.sqliteCacheKb)) : 16384;
+  const mmapBytes = Number.isFinite(config.sqliteMmapBytes) && config.sqliteMmapBytes >= 0
+    ? Math.trunc(config.sqliteMmapBytes)
+    : 64 * 1024 * 1024;
+  const tempStoreRaw = String(config.sqliteTempStore ?? '').trim().toUpperCase();
+  const tempStore = tempStoreRaw === 'FILE' ? 'FILE' : 'MEMORY';
+  db.pragma(`cache_size = -${cacheKb}`);
+  db.pragma(`mmap_size = ${mmapBytes}`);
+  db.pragma(`temp_store = ${tempStore}`);
   return db;
 }
 
@@ -72,6 +78,8 @@ export function migrateSchema(db: DB): void {
   db.exec('CREATE INDEX IF NOT EXISTS idx_banks_owner ON banks(owner_user_id, kind)');
   db.exec("CREATE INDEX IF NOT EXISTS idx_words_enrichment ON words(enrichment_status) WHERE enrichment_status != 'done'");
   db.exec('CREATE INDEX IF NOT EXISTS idx_wordbook_catalog_bank ON wordbook_catalog(bank_id)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_dictionary_cache_expires_at ON dictionary_cache(expires_at)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_filter_steps_created_at ON session_filter_steps(created_at)');
 
   // Older databases only allow the three online audio sources. Rebuild the
   // table once so the new lxznjy (wordbook audio) source can be saved.

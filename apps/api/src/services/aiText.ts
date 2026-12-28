@@ -7,10 +7,9 @@ import {
   type AiProviderId,
   type ResolvedAiSettings,
 } from './aiSettings.ts';
-import { extractVisionText } from './aiProxy.ts';
+import { extractVisionText, readBoundedResponseText, MAX_UPSTREAM_RESPONSE_BYTES } from './aiProxy.ts';
 
 export const AI_TEXT_TIMEOUT_MS = 60_000;
-const MAX_UPSTREAM_RESPONSE_CHARS = 2_000_000;
 
 export interface AiTextRequestInput {
   providerId: AiProviderId;
@@ -172,13 +171,12 @@ export async function requestAiText(input: AiTextInput, deps: AiTextDeps = {}): 
     }
     let raw: string;
     try {
-      raw = await response.text();
+      raw = await readBoundedResponseText(response, MAX_UPSTREAM_RESPONSE_BYTES, controller.signal);
     } catch {
       if (timedOut || controller.signal.aborted) throw upstreamTimeout();
       throw upstreamFailure();
     }
     if (timedOut || controller.signal.aborted) throw upstreamTimeout();
-    if (raw.length > MAX_UPSTREAM_RESPONSE_CHARS) throw upstreamFailure();
     let payload: unknown;
     try {
       payload = JSON.parse(raw) as unknown;

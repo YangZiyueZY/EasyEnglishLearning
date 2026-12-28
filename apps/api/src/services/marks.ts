@@ -39,7 +39,7 @@ export function listMarkedWords(db: DB, user: UserRow, bankId: number): MarkedWo
   // Custom banks stay private: an inaccessible bank reports 404 before any row is read.
   getAccessibleBank(db, user.id, bankId);
   const rows = db.prepare(
-    `SELECT w.*
+    `SELECT w.id, w.headword, w.phonetic_us, w.phonetic_uk, w.meaning_zh, w.pos
        FROM user_word_marks m
        JOIN user_words uw
          ON uw.word_id = m.word_id AND uw.user_id = m.user_id AND uw.bank_id = m.bank_id
@@ -48,7 +48,7 @@ export function listMarkedWords(db: DB, user: UserRow, bankId: number): MarkedWo
       WHERE m.user_id = ? AND m.bank_id = ?
         AND uw.status IN ('learning', 'learned')
       ORDER BY w.rank ASC, w.id ASC`,
-  ).all(user.id, bankId) as WordRow[];
+  ).all(user.id, bankId) as Array<Pick<WordRow, 'id' | 'headword' | 'phonetic_us' | 'phonetic_uk' | 'meaning_zh' | 'pos'>>;
   const words = rows.map((row) => mapWord(row, true));
   return { bankId, count: words.length, words };
 }

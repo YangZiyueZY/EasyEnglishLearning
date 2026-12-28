@@ -1,12 +1,12 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import type { AppContext } from '../lib/context.ts';
-import { appError } from '../lib/errors.ts';
+import { appError, errorBody } from '../lib/errors.ts';
 import { isValidDateString } from '../lib/dates.ts';
 import { parsePositiveInt } from '../lib/validate.ts';
 import { requireUser } from '../auth/guard.ts';
 import { bankWordCount, getAccessibleBank, mapBank } from '../services/bankAccess.ts';
 import { getDailyWords } from '../services/print.ts';
-import { renderDailyPdf, type IpaAccent } from '../pdf/render.ts';
+import { isPdfBusyError, isPdfCancelledError, renderDailyPdf, type IpaAccent } from '../pdf/render.ts';
 
 function parsePrintQuery(req: { query?: unknown }): {
   bankId: number;
@@ -50,6 +50,11 @@ export function registerPrintRoutes(app: FastifyInstance, ctx: AppContext): void
     const words = getDailyWords(ctx.db, user.id, bankId, date);
     if (words.length === 0) throw appError(409, 'NO_WORDS_TO_PRINT');
     let pdf: Buffer;
+    const controller = new AbortController();
+    const onResponseClose = () => {
+      if (!reply.raw.writableFinished) controller.abort();
+    };
+    reply.raw.on('close', onResponseClose);
     try {
       const rendered = await renderDailyPdf({
         bankTitle: bank.title,
@@ -63,11 +68,23 @@ export function registerPrintRoutes(app: FastifyInstance, ctx: AppContext): void
           meaningZh: word.meaningZh,
           pos: word.pos,
         })),
-      });
+      }, { signal: controller.signal });
       pdf = Buffer.isBuffer(rendered) ? rendered : Buffer.from(rendered);
     } catch (error) {
+      if (isPdfBusyError(error)) {
+        return reply
+          .header('Retry-After', '2')
+          .code(429)
+          .send(errorBody('PDF_BUSY', 'PDF 导出排队已满，请稍后重试'));
+      }
+      if (isPdfCancelledError(error) || controller.signal.aborted || reply.raw.destroyed) {
+        // Client went away while queued or rendering; nothing left to send.
+        return reply;
+      }
       req.log.error({ err: error }, 'PDF render failed');
       throw appError(503, 'PDF_UNAVAILABLE');
+    } finally {
+      reply.raw.off('close', onResponseClose);
     }
     return reply
       .header('Content-Type', 'application/pdf')

@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { DB } from '../db/client.ts';
 import { config, ensureDir } from '../config.ts';
-import { fetchWithTimeout } from './http.ts';
+import {
+  fetchWithTimeout,
+  readBodyBuffer,
+  HttpBodyLimitError,
+  MAX_AUDIO_BYTES,
+  MAX_HTML_BYTES,
+} from './http.ts';
 import {
   buildBaiduAudioUrl,
   buildYoudaoAudioUrl,
@@ -51,6 +57,60 @@ export const AUDIO_ONLINE_ORDER: readonly AudioSource[] = ['lxznjy', 'youdao', '
 const LOOKUP_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const AUDIO_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const MIN_AUDIO_BYTES = 256;
+const CACHE_CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const AUDIO_DISK_SCAN_CAP = 500;
+let lastCacheCleanupAt = 0;
+let cacheCleanupScheduled = false;
+
+/**
+ * Opportunistic maintenance piggybacked on lookup calls, throttled to at most
+ * once per 6 hours and run asynchronously after the current tick (never blocks
+ * a lookup and never creates a standing timer). Best-effort and silent.
+ */
+function maybeScheduleExpiredCacheCleanup(db: DB): void {
+  if (config.isTest || cacheCleanupScheduled) return;
+  const now = Date.now();
+  if (now - lastCacheCleanupAt < CACHE_CLEANUP_INTERVAL_MS) return;
+  lastCacheCleanupAt = now;
+  cacheCleanupScheduled = true;
+  const run = () => {
+    cacheCleanupScheduled = false;
+    try {
+      db.prepare(
+        'DELETE FROM dictionary_cache WHERE rowid IN (SELECT rowid FROM dictionary_cache WHERE expires_at < ? LIMIT 500)',
+      ).run(new Date().toISOString());
+    } catch {
+      /* table may be absent during init or DB closed */
+    }
+    try {
+      const entries = fs.readdirSync(config.audioCacheDir).slice(0, AUDIO_DISK_SCAN_CAP);
+      const cutoff = now - AUDIO_CACHE_TTL_MS;
+      let removed = 0;
+      for (const name of entries) {
+        if (removed >= 100) break;
+        if (!name.endsWith('.mp3') || name.includes('.tmp-')) continue;
+        try {
+          const file = path.join(config.audioCacheDir, name);
+          const stat = fs.statSync(file);
+          if (stat.isFile() && stat.mtimeMs < cutoff) {
+            fs.unlinkSync(file);
+            removed += 1;
+          }
+        } catch {
+          /* race with another cleanup or read */
+        }
+      }
+    } catch {
+      /* cache dir may not exist */
+    }
+  };
+  if (typeof setImmediate === 'function') {
+    const handle = setImmediate(run);
+    if (typeof handle.unref === 'function') handle.unref();
+  } else {
+    queueMicrotask(run);
+  }
+}
 
 /** Thrown when no online source and no local word matched. Route maps code to 404. */
 export class DictionaryLookupError extends Error {
@@ -59,6 +119,32 @@ export class DictionaryLookupError extends Error {
     super(message);
     this.name = 'DictionaryLookupError';
   }
+}
+
+// In-flight singleflight maps scoped per DB handle (isolated across tests/DBs).
+const lookupInflight = new WeakMap<DB, Map<string, Promise<DictionaryResult>>>();
+const audioInflight = new WeakMap<DB, Map<string, Promise<AudioFetchResult | null>>>();
+
+function singleflightByDb<T>(
+  store: WeakMap<DB, Map<string, Promise<T>>>,
+  db: DB,
+  key: string,
+  fn: () => Promise<T>,
+): Promise<T> {
+  let map = store.get(db);
+  if (!map) {
+    map = new Map<string, Promise<T>>();
+    store.set(db, map);
+  }
+  const existing = map.get(key);
+  if (existing) return existing;
+  const promise: Promise<T> = Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      if (map.get(key) === promise) map.delete(key);
+    });
+  map.set(key, promise);
+  return promise;
 }
 
 export function normalizeSource(source: unknown): SourceChoice {
@@ -298,11 +384,25 @@ export async function lookupDictionary(
   source: SourceChoice,
   accent: Accent,
 ): Promise<DictionaryResult> {
-  const raw = typeof word === 'string' ? word.trim() : '';
   const requestedSource = normalizeSource(source);
   const normAccent = normalizeAccent(accent);
+  const raw = typeof word === 'string' ? word.trim() : '';
+  if (!raw) throw new DictionaryLookupError('WORD_NOT_FOUND: empty word');
+  const key = `lookup:${requestedSource}|${normAccent}|${raw.toLowerCase()}`;
+  return singleflightByDb(lookupInflight, db, key, () =>
+    lookupDictionaryInner(db, raw, requestedSource, normAccent));
+}
+
+async function lookupDictionaryInner(
+  db: DB,
+  raw: string,
+  requestedSource: SourceChoice,
+  normAccent: Accent,
+): Promise<DictionaryResult> {
   if (!raw) throw new DictionaryLookupError('WORD_NOT_FOUND: empty word');
   const normalized = raw.toLowerCase();
+
+  maybeScheduleExpiredCacheCleanup(db);
 
   const order = lookupOrder(requestedSource);
   const preferred = order[0];
@@ -381,11 +481,19 @@ function readAudioCache(source: AudioSource, accent: Accent, normalized: string)
 }
 
 function writeAudioCache(source: AudioSource, accent: Accent, normalized: string, data: Buffer): void {
+  const target = audioCachePath(source, accent, normalized);
+  const tmp = `${target}.tmp-${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
   try {
     ensureDir(config.audioCacheDir);
-    fs.writeFileSync(audioCachePath(source, accent, normalized), data);
+    fs.writeFileSync(tmp, data, { flag: 'wx' });
+    fs.renameSync(tmp, target);
   } catch {
     /* disk cache is best-effort */
+    try {
+      fs.rmSync(tmp, { force: true });
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -424,16 +532,26 @@ async function downloadAudio(
   const res = await fetchWithTimeout(url, {
     headers,
   });
-  if (!res.ok) return null;
+  if (!res.ok) {
+    try { await res.body?.cancel(); } catch { /* already cancelled */ }
+    return null;
+  }
   const contentTypeRaw = (res.headers.get('content-type') ?? '').toLowerCase();
   if (
     contentTypeRaw.includes('text/html') ||
     contentTypeRaw.includes('application/json') ||
     contentTypeRaw.includes('text/plain')
   ) {
+    try { await res.body?.cancel(); } catch { /* ignore */ }
     return null;
   }
-  const data = Buffer.from(await res.arrayBuffer());
+  let data: Buffer;
+  try {
+    data = await readBodyBuffer(res, MAX_AUDIO_BYTES);
+  } catch (error) {
+    if (error instanceof HttpBodyLimitError) return null;
+    throw error;
+  }
   if (!looksLikeAudio(data)) return null;
   const mime = contentTypeRaw.split(';')[0].trim();
   return { data, contentType: mime.startsWith('audio/') ? mime : 'audio/mpeg' };
@@ -460,8 +578,18 @@ async function fetchIcibaAudio(
       Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
     },
   });
-  if (!res.ok) return null;
-  const entry = parseIcibaHtml(await res.text(), word);
+  if (!res.ok) {
+    try { await res.body?.cancel(); } catch { /* ignore */ }
+    return null;
+  }
+  let html: string;
+  try {
+    html = (await readBodyBuffer(res, MAX_HTML_BYTES)).toString('utf8');
+  } catch (error) {
+    if (error instanceof HttpBodyLimitError) return null;
+    throw error;
+  }
+  const entry = parseIcibaHtml(html, word);
   if (!entry) return null;
   const preferred = accent === 'uk' ? entry.audioUk ?? entry.audioTts : entry.audioUs ?? entry.audioTts;
   const candidates: string[] = [];
@@ -503,9 +631,20 @@ export async function fetchAudio(
 ): Promise<AudioFetchResult | null> {
   const raw = typeof word === 'string' ? word.trim() : '';
   if (!raw) return null;
-  const normalized = raw.toLowerCase();
   const requestedSource = normalizeAudioSource(source);
   const normAccent = normalizeAccent(accent);
+  const key = `audio:${requestedSource}|${normAccent}|${raw.toLowerCase()}`;
+  return singleflightByDb(audioInflight, db, key, () =>
+    fetchAudioInner(db, raw, requestedSource, normAccent));
+}
+
+async function fetchAudioInner(
+  db: DB,
+  raw: string,
+  requestedSource: AudioSourceChoice,
+  normAccent: Accent,
+): Promise<AudioFetchResult | null> {
+  const normalized = raw.toLowerCase();
   const order = audioOrder(requestedSource);
 
   for (const src of order) {

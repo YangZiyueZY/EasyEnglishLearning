@@ -188,3 +188,66 @@ describe('浏览器端图片压缩', () => {
     expect(result.bytes).toBe(120_000);
   });
 });
+
+describe('图片像素上限与 AbortSignal 取消', () => {
+  it('解码前拦截超过 4000 万像素（PNG 头）的超像素图片', async () => {
+    const bytes = new Uint8Array(64);
+    bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+    const dv = new DataView(bytes.buffer);
+    dv.setUint32(16, 8000);
+    dv.setUint32(20, 6000);
+    const file = new Blob([bytes], { type: 'image/png' });
+    const codec = fakeCodec({ encode: () => ({ bytes: 100 }) });
+    const err = await captureError(compressImageToJpeg(file, { codec: codec.codec }));
+    expect(err.message).toMatch(/分辨率过大|4000 万/);
+    expect(codec.calls.length).toBe(0);
+  });
+
+  it('codec 解码返回超像素尺寸时也拒绝并 release', async () => {
+    const codec = fakeCodec({ width: 9000, height: 5000, encode: () => ({ bytes: 100 }) });
+    const file = new Blob(['not-png'], { type: 'image/jpeg' });
+    const err = await captureError(compressImageToJpeg(file, { codec: codec.codec }));
+    expect(err.message).toMatch(/分辨率过大/);
+    expect(codec.getReleased()).toBe(1);
+    expect(codec.calls.length).toBe(0);
+  });
+
+  it('已 aborted 的 signal 立即中止且不调用 decode', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    let decoded = 0;
+    const codec: ImageCodec = {
+      decode: async () => { decoded += 1; return { source: {} as CanvasImageSource, width: 10, height: 10 }; },
+      encode: async () => ({ dataUrl: 'data:image/jpeg;base64,AAAA', bytes: 3 }),
+    };
+    const err = await compressImageToJpeg(new Blob(['abc'], { type: 'image/png' }), { codec, signal: controller.signal }).catch((e) => e);
+    expect(err.code).toBe('aborted');
+    expect(decoded).toBe(0);
+  });
+
+  it('循环压缩中途 abort 立即停止后续 encode 并释放解码资源', async () => {
+    const controller = new AbortController();
+    let encodeCount = 0;
+    const codec = fakeCodec({
+      encode: () => {
+        encodeCount += 1;
+        if (encodeCount === 2) controller.abort();
+        return { bytes: 9_000_000 };
+      },
+    });
+    const err = await compressImageToJpeg(
+      new Blob([new Uint8Array(100)], { type: 'image/jpeg' }),
+      { codec: codec.codec, signal: controller.signal },
+    ).catch((e) => e);
+    expect(err.code).toBe('aborted');
+    expect(encodeCount).toBe(2);
+    expect(codec.getReleased()).toBe(1);
+  });
+
+  it('compressImageToJpeg 支持第三个参数直接传 AbortSignal', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const err = await compressImageToJpeg(new Blob(['abc'], { type: 'image/png' }), {}, controller.signal).catch((e) => e);
+    expect(err.code).toBe('aborted');
+  });
+});

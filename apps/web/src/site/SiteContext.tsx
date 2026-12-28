@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api } from '../api/client';
 import type { PublicSite } from '../api/types';
 
@@ -30,25 +30,42 @@ const SiteContext = createContext<SiteContextValue>({
   refresh: async () => {},
 });
 
+/** Client-side safety net (< 10s) so a hung /api/site never leaves the shell in LOADING forever. */
+export const SITE_LOAD_TIMEOUT_MS = 8_000;
+
 export function SiteProvider({ children }: { children: ReactNode }) {
   const [site, setSite] = useState<PublicSite | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     setError(null);
+    let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const data = await api.getSite();
+      const timeoutPromise = new Promise<never>((_, reject) => {
+        fallbackTimer = setTimeout(() => {
+          reject(new Error('读取站点配置超时，已使用默认配置'));
+        }, SITE_LOAD_TIMEOUT_MS);
+      });
+      const data = await Promise.race([api.getSite(), timeoutPromise]);
+      if (seq !== requestSeqRef.current) return;
       setSite(data.site);
     } catch (e) {
+      if (seq !== requestSeqRef.current) return;
       setError(e instanceof Error ? e.message : '无法读取站点配置');
       setSite((prev) => prev ?? DEFAULT_PUBLIC_SITE);
     } finally {
-      setLoading(false);
+      if (fallbackTimer !== undefined) clearTimeout(fallbackTimer);
+      if (seq === requestSeqRef.current) setLoading(false);
     }
   }, []);
 
-  useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    void refresh();
+    return () => { requestSeqRef.current += 1; };
+  }, [refresh]);
 
   useEffect(() => {
     if (!site) return;

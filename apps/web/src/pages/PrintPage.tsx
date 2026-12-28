@@ -117,6 +117,21 @@ export function PrintPage() {
   const [exporting, setExporting] = useState(false);
   const previewRef = useRef<HTMLDivElement>(null);
   const [previewScale, setPreviewScale] = useState(1);
+  const pdfUrlTimersRef = useRef<Map<number, string>>(new Map());
+  const printTimerRef = useRef<number | null>(null);
+
+  // 卸载时清理未触发的打印定时器、延迟回收定时器及尚未回收的 Blob URL。
+  useEffect(() => () => {
+    for (const [timer, url] of pdfUrlTimersRef.current) {
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+    }
+    pdfUrlTimersRef.current.clear();
+    if (printTimerRef.current !== null) {
+      window.clearTimeout(printTimerRef.current);
+      printTimerRef.current = null;
+    }
+  }, []);
 
   useEffect(() => {
     if (bankId === null) return;
@@ -180,12 +195,23 @@ export function PrintPage() {
       a.href = url;
       a.download = 'words-' + date + '.pdf';
       document.body.appendChild(a); a.click(); a.remove();
-      window.setTimeout(() => URL.revokeObjectURL(url), 10000);
+      // 2000ms 兼顾 Safari 下载启动与 Blob 及时释放；卸载时兜底清理。
+      const timer = window.setTimeout(() => {
+        pdfUrlTimersRef.current.delete(timer);
+        URL.revokeObjectURL(url);
+      }, 2000);
+      pdfUrlTimersRef.current.set(timer, url);
       toast('PDF 已生成并开始下载', 'ok');
     } catch (e) {
-      if (e instanceof ApiError && e.code === 'PDF_UNAVAILABLE') {
+      if (e instanceof ApiError && (e.code === 'PDF_BUSY' || e.status === 429)) {
+        toast('PDF 正在排队生成，请稍后重试', 'warn');
+      } else if (e instanceof ApiError && e.code === 'PDF_UNAVAILABLE') {
         toast('PDF 渲染服务暂不可用，已切换到浏览器打印，可在打印对话框里选择“另存为 PDF”', 'info');
-        window.setTimeout(() => window.print(), 300);
+        if (printTimerRef.current !== null) window.clearTimeout(printTimerRef.current);
+        printTimerRef.current = window.setTimeout(() => {
+          printTimerRef.current = null;
+          window.print();
+        }, 300);
       } else {
         toast(e instanceof Error ? e.message : '导出 PDF 失败', 'warn');
       }

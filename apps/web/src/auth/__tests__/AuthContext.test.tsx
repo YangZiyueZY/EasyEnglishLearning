@@ -253,3 +253,140 @@ describe('AuthContext 字号与账号字体', () => {
     expect(faceState.deleted).toContain(faceState.added[0]);
   });
 });
+
+interface Deferred<T> {
+  promise: Promise<T>;
+  resolve: (value: T) => void;
+  reject: (reason?: unknown) => void;
+}
+
+function deferred<T>(): Deferred<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
+const settledPromises: Promise<unknown>[] = [];
+
+function OptimisticProbe() {
+  const auth = useAuth();
+  const run = (patch: Partial<Settings>) => {
+    const p = auth.updateSettings(patch);
+    settledPromises.push(p.catch(() => {}));
+    void p.catch(() => {});
+  };
+  return (
+    <div>
+      <output data-testid="palette">{auth.settings?.accentPalette ?? 'none'}</output>
+      <output data-testid="settings-error">{auth.settingsError ?? ''}</output>
+      <button type="button" onClick={() => run({ accentPalette: 'ember' })}>opt-ember</button>
+      <button type="button" onClick={() => run({ accentPalette: 'wuling' })}>opt-wuling</button>
+      <button type="button" onClick={() => run({ theme: 'dark' })}>opt-dark</button>
+      <button type="button" onClick={() => void auth.logout()}>opt-logout</button>
+    </div>
+  );
+}
+
+describe('AuthContext 设置乐观更新与并发顺序保护', () => {
+  beforeEach(() => { settledPromises.length = 0; });
+
+  it('PATCH 未完成前立即乐观更新配色/主题；旧响应晚到不覆盖新选择', async () => {
+    const d1 = deferred<Response>();
+    const d2 = deferred<Response>();
+    let current: Settings = { ...BASE_SETTINGS };
+    const bodies: Partial<Settings>[] = [];
+    stubFetch((method, path, init) => {
+      if (method === 'GET' && path === '/api/auth/me') return json({ user: USER, settings: current, banks: [] });
+      if (method === 'PATCH' && path === '/api/settings') {
+        const body = JSON.parse(String(init?.body)) as Partial<Settings>;
+        bodies.push(body);
+        return bodies.length === 1 ? d1.promise : d2.promise;
+      }
+      return undefined;
+    });
+
+    render(<AuthProvider><OptimisticProbe /></AuthProvider>);
+    await waitFor(() => expect(screen.getByTestId('palette').textContent).toBe('valley'));
+
+    fireEvent.click(screen.getByRole('button', { name: 'opt-ember' }));
+    expect(screen.getByTestId('palette').textContent).toBe('ember');
+    expect(document.documentElement.dataset.palette).toBe('ember');
+
+    fireEvent.click(screen.getByRole('button', { name: 'opt-wuling' }));
+    expect(screen.getByTestId('palette').textContent).toBe('wuling');
+    expect(document.documentElement.dataset.palette).toBe('wuling');
+
+    // 后发请求先返回：确认 wuling（此时先发请求仍未完成）
+    current = { ...BASE_SETTINGS, accentPalette: 'wuling' };
+    d2.resolve(json({ settings: current }));
+    await waitFor(() => expect(settledPromises).toHaveLength(2));
+    await settledPromises[1];
+    expect(screen.getByTestId('palette').textContent).toBe('wuling');
+
+    // 先发请求后返回（服务端旧快照 ember）：不得回退新选择，也不覆盖 confirmed 状态
+    d1.resolve(json({ settings: { ...BASE_SETTINGS, accentPalette: 'ember' } }));
+    await settledPromises[0];
+    await new Promise((r) => setTimeout(r, 20));
+    expect(document.documentElement.dataset.palette).toBe('wuling');
+    expect(screen.getByTestId('palette').textContent).toBe('wuling');
+    expect(bodies).toEqual([{ accentPalette: 'ember' }, { accentPalette: 'wuling' }]);
+  });
+
+  it('乐观主题立即切换 data-theme；PATCH 失败回滚到最后确认状态并保留错误反馈', async () => {
+    let current: Settings = { ...BASE_SETTINGS };
+    const errResp = deferred<Response>();
+    stubFetch((method, path) => {
+      if (method === 'GET' && path === '/api/auth/me') return json({ user: USER, settings: current, banks: [] });
+      if (method === 'PATCH' && path === '/api/settings') return errResp.promise;
+      return undefined;
+    });
+
+    render(<AuthProvider><OptimisticProbe /></AuthProvider>);
+    await waitFor(() => expect(screen.getByTestId('palette').textContent).toBe('valley'));
+    expect(document.documentElement.dataset.theme).toBe('light');
+
+    fireEvent.click(screen.getByRole('button', { name: 'opt-dark' }));
+    expect(screen.getByTestId('palette').textContent).toBe('valley');
+    expect(document.documentElement.dataset.theme).toBe('dark');
+
+    errResp.reject(new Error('网络连接失败，请检查后端服务是否已启动'));
+    await waitFor(() => expect(document.documentElement.dataset.theme).toBe('light'));
+    expect(screen.getByTestId('settings-error').textContent).toContain('网络连接失败');
+  });
+
+  it('失败回滚使用 ApiError message，且登出后迟到的 PATCH 响应不污染状态', async () => {
+    const pending = deferred<Response>();
+    const late = deferred<Response>();
+    const patchResponses = [pending.promise, late.promise];
+    let logoutDone = false;
+    stubFetch((method, path) => {
+      if (method === 'GET' && path === '/api/auth/me') return json({ user: USER, settings: { ...BASE_SETTINGS }, banks: [] });
+      if (method === 'PATCH' && path === '/api/settings') return patchResponses.shift();
+      if (method === 'POST' && path === '/api/auth/logout') { logoutDone = true; return new Response(null, { status: 204 }); }
+      return undefined;
+    });
+
+    render(<AuthProvider><OptimisticProbe /></AuthProvider>);
+    await waitFor(() => expect(screen.getByTestId('palette').textContent).toBe('valley'));
+
+    // First failure rollback to confirmed valley
+    fireEvent.click(screen.getByRole('button', { name: 'opt-ember' }));
+    expect(document.documentElement.dataset.palette).toBe('ember');
+    pending.resolve(json({ error: { code: 'SAVE_FAILED', message: '配色保存失败' } }, 500));
+    await waitFor(() => expect(screen.getByTestId('palette').textContent).toBe('valley'));
+    expect(document.documentElement.dataset.palette).toBe('valley');
+    expect(screen.getByTestId('settings-error').textContent).toBe('配色保存失败');
+
+    // Second pending PATCH, then logout, then late resolve
+    fireEvent.click(screen.getByRole('button', { name: 'opt-ember' }));
+    expect(document.documentElement.dataset.palette).toBe('ember');
+    fireEvent.click(screen.getByRole('button', { name: 'opt-logout' }));
+    await waitFor(() => expect(logoutDone).toBe(true));
+    late.resolve(json({ settings: { ...BASE_SETTINGS, accentPalette: 'ember' } }));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(screen.getByTestId('palette').textContent).toBe('none');
+    expect(document.documentElement.dataset.palette).toBe('valley');
+  });
+});
+
