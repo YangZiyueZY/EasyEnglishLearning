@@ -239,7 +239,7 @@ test.describe('resource optimization acceptance', () => {
               fileSize: 1000,
               wordCount: 100,
               status: 'downloading',
-              bankId: null,
+              bankId: 1,
               downloadedAt: null,
               lastError: null,
               updateAvailable: false,
