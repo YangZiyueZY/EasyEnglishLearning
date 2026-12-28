@@ -71,7 +71,7 @@ docker run -d --name easily-english \
  - 首次启动时，如果数据目录下没有数据库，容器入口脚本会直接执行 `node /app/apps/api/src/db/seed.ts` 建表并导入 3 本预置词库；设置 `AUTO_SEED=false` 可关闭自动初始化。挂载了空的命名卷或宿主机目录时，入口会自动把镜像内置的 `manifest.json` 与 3 个预置词包补齐到 `/app/data/source-books`。
  - 数据（SQLite 数据库、词库缓存、账号自定义字体）保存在 `/app/data`，建议挂载命名卷或持久化目录；使用宿主机目录时请确保容器内 UID 1000 可写。
  - 镜像采用多阶段构建 + `pnpm deploy --prod` 裁剪：只包含 Node 24 运行时、约 67 MiB 的生产 `node_modules`、API 源码、`packages/shared` 源码、前端 `dist`，以及 Chromium、Noto CJK 字体、`tini`、`ca-certificates` 和 `curl`。**镜像内不再安装 pnpm，也不含 tsx / vite / vitest / typescript**。
- - 进程模型：PID 1 为 `tini`，CMD 直接执行 `node apps/api/src/index.ts`（无 pnpm/sh/tsx 中转），SIGTERM 可秒级优雅退出。默认 `NODE_OPTIONS=--max-old-space-size=384`，默认 `PDF_WARMUP=false`（Chromium 按需启动、空闲 10 分钟回收，不常驻预热）。
+ - 进程模型：PID 1 为 `tini`，CMD 直接执行 `node apps/api/src/index.ts`（无 pnpm/sh/tsx 中转），SIGTERM 可秒级优雅退出。默认 `NODE_OPTIONS=--max-old-space-size=384`，默认 `PDF_WARMUP=false`（Chromium 按需启动、空闲 2 分钟回收，不常驻预热）。
  - 健康检查：容器内置 `HEALTHCHECK` 使用 `curl -fsS --max-time 3 "http://127.0.0.1:${PORT:-3101}/api/health"`（自动读取动态 `PORT`）。
  - 在宿主机检查服务：`curl -fsS http://127.0.0.1:3101/api/health`（返回 `{"ok":true}`）；也可在容器内执行 `docker exec easily-english curl -fsS "http://127.0.0.1:${PORT:-3101}/api/health"`（宿主机 shell 若已设置同名 PORT 变量注意会被提前展开，或直接写死容器端口 3101）。
  - 创建管理员（容器内直接运行原生脚本，无需 pnpm）：
