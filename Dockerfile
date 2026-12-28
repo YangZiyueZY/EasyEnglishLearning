@@ -2,6 +2,15 @@
 
 FROM node:24-bookworm-slim AS build
 
+# Standard BuildKit proxy build args (only present during RUN, never persisted to image ENV).
+# They let prebuild-install fetch native binaries in restricted networks instead of compiling C++.
+ARG HTTP_PROXY
+ARG HTTPS_PROXY
+ARG NO_PROXY
+ARG http_proxy
+ARG https_proxy
+ARG no_proxy
+
 ENV PNPM_HOME=/pnpm
 ENV PATH=$PNPM_HOME:$PATH
 
