@@ -1,7 +1,7 @@
 {
   "name": "@easily/web",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
@@ -11,14 +11,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@easily/shared": "workspace:*",
     "@fontsource-variable/saira": "^5.1.0",
     "@fontsource/noto-sans": "^5.1.0",
     "@fontsource/noto-sans-sc": "^5.1.0",
     "@tanstack/react-query": "^5.62.0",
+    "html-to-image": "^2.3.52",
+    "jspdf": "^4.2.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "react-router-dom": "^7.1.0",
-    "@easily/shared": "workspace:*"
+    "react-router-dom": "^7.1.0"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^6.6.3",

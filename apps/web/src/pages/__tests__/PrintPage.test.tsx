@@ -23,6 +23,11 @@ vi.mock('../../api/client', async () => {
   };
 });
 
+vi.mock('../../lib/browserPdf', () => ({
+  generatePdfFromSheets: vi.fn(async () => new Blob(['%PDF-local'], { type: 'application/pdf' })),
+  downloadPdfBlob: vi.fn(),
+}));
+
 const USER: User = { id: 7, username: 'learner', timezone: 'Asia/Shanghai', role: 'user' };
 const SETTINGS: Settings = {
   currentBankId: 1, audioSource: 'auto', explainSource: 'auto', accent: 'us', theme: 'light',
@@ -117,20 +122,47 @@ describe('PrintPage 两列 × 8 行预览', () => {
   });
 });
 
-describe('PrintPage PDF 导出队列与打印兜底', () => {
-  it('PDF_BUSY / HTTP 429 提示排队重试且不触发 window.print，2000ms 后回收 ObjectURL', async () => {
+describe('PrintPage 本地浏览器 PDF 导出与兜底', () => {
+  it('优先在用户浏览器本地生成 PDF，不请求服务端 PDF 接口', async () => {
     vi.mocked(api.me).mockResolvedValue({ user: USER, settings: SETTINGS, banks: [BANK] } as never);
     vi.mocked(api.getHome).mockResolvedValue({ today: '2026-12-27', bank: BANK } as never);
     vi.mocked(api.getDailyWords).mockResolvedValue({ bank: BANK, date: '2026-12-27', count: 2, words: makeWords(2) } as never);
+    const bp = await import('../../lib/browserPdf');
+    const gen = vi.mocked(bp.generatePdfFromSheets);
+    gen.mockResolvedValueOnce(new Blob(['%PDF-local'], { type: 'application/pdf' }));
+    vi.mocked(api.downloadPdf).mockClear();
+
+    render(
+      <MemoryRouter initialEntries={['/print?date=2026-12-27&ipa=1']}>
+        <ToastProvider><AuthProvider><PrintPage /></AuthProvider></ToastProvider>
+      </MemoryRouter>,
+    );
+    const btn = await screen.findByRole('button', { name: /导出 PDF/ });
+    await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(btn);
+    expect(await screen.findByText('PDF 已在本地生成并开始下载')).toBeTruthy();
+    expect(gen).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(bp.downloadPdfBlob)).toHaveBeenCalledWith(expect.any(Blob), 'words-2026-12-27.pdf');
+    expect(api.downloadPdf).not.toHaveBeenCalled();
+  });
+
+  it('本地生成抛错时自动降级服务端 PDF，服务端也失败时转浏览器打印', async () => {
+    vi.mocked(api.me).mockResolvedValue({ user: USER, settings: SETTINGS, banks: [BANK] } as never);
+    vi.mocked(api.getHome).mockResolvedValue({ today: '2026-12-27', bank: BANK } as never);
+    vi.mocked(api.getDailyWords).mockResolvedValue({ bank: BANK, date: '2026-12-27', count: 2, words: makeWords(2) } as never);
+    const bp = await import('../../lib/browserPdf');
+    const gen = vi.mocked(bp.generatePdfFromSheets);
+    vi.mocked(bp.downloadPdfBlob).mockImplementation(() => {});
+    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:mock-fallback') });
+    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
     const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
-    const revokeSpy = vi.fn();
-    Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeSpy });
-    Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:mock-pdf') });
-    
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+
     try {
-      vi.mocked(api.downloadPdf).mockRejectedValueOnce(new (await import('../../api/client')).ApiError(429, 'PDF_BUSY', 'busy'));
-      const { unmount } = render(
+      // Case A: local fails -> server succeeds
+      gen.mockRejectedValueOnce(new Error('canvas blocked'));
+      vi.mocked(api.downloadPdf).mockResolvedValueOnce(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
+      render(
         <MemoryRouter initialEntries={['/print?date=2026-12-27&ipa=1']}>
           <ToastProvider><AuthProvider><PrintPage /></AuthProvider></ToastProvider>
         </MemoryRouter>,
@@ -138,14 +170,14 @@ describe('PrintPage PDF 导出队列与打印兜底', () => {
       const btn = await screen.findByRole('button', { name: /导出 PDF/ });
       await waitFor(() => expect((btn as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(btn);
-      expect(await screen.findByText('PDF 正在排队生成，请稍后重试')).toBeTruthy();
-      expect(printSpy).not.toHaveBeenCalled();
+      expect(await screen.findByText('PDF 已生成并开始下载')).toBeTruthy();
+      expect(api.downloadPdf).toHaveBeenCalledTimes(1);
       cleanup();
-      void unmount;
 
-      // PDF_UNAVAILABLE 走浏览器打印兜底（300ms 定时器），成功导出 2000ms 回收 URL
+      // Case B: local fails -> server fails -> window.print
+      gen.mockRejectedValueOnce(new Error('canvas blocked'));
       vi.mocked(api.downloadPdf).mockRejectedValueOnce(new (await import('../../api/client')).ApiError(503, 'PDF_UNAVAILABLE', 'unavailable'));
-      const { unmount: unmount2 } = render(
+      render(
         <MemoryRouter initialEntries={['/print?date=2026-12-27&ipa=1']}>
           <ToastProvider><AuthProvider><PrintPage /></AuthProvider></ToastProvider>
         </MemoryRouter>,
@@ -153,61 +185,9 @@ describe('PrintPage PDF 导出队列与打印兜底', () => {
       const btn2 = await screen.findByRole('button', { name: /导出 PDF/ });
       await waitFor(() => expect((btn2 as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(btn2);
-      await new Promise((r) => setTimeout(r, 400));
-      expect(printSpy).toHaveBeenCalledTimes(1);
-      unmount2();
-      printSpy.mockClear();
-
-      vi.mocked(api.downloadPdf).mockResolvedValueOnce(new Blob(['%PDF-1.4'], { type: 'application/pdf' }));
-      const { unmount: unmount3 } = render(
-        <MemoryRouter initialEntries={['/print?date=2026-12-27&ipa=1']}>
-          <ToastProvider><AuthProvider><PrintPage /></AuthProvider></ToastProvider>
-        </MemoryRouter>,
-      );
-      const btn3 = await screen.findByRole('button', { name: /导出 PDF/ });
-      await waitFor(() => expect((btn3 as HTMLButtonElement).disabled).toBe(false));
-      fireEvent.click(btn3);
-      await screen.findByText('PDF 已生成并开始下载');
-      expect(revokeSpy).not.toHaveBeenCalled();
-      await new Promise((r) => setTimeout(r, 2100));
-      expect(revokeSpy).toHaveBeenCalledWith('blob:mock-pdf');
-      unmount3();
-      void clickSpy;
+      await waitFor(() => expect(printSpy).toHaveBeenCalledTimes(1), { timeout: 3000 });
     } finally {
       printSpy.mockRestore();
-      revokeSpy.mockRestore();
-    }
-  }, 15000);
-
-  it('卸载时 clear 未触发的 window.print 兜底 timer 并立即 revoke PDF URL', async () => {
-    try {
-      vi.mocked(api.me).mockResolvedValue({ user: USER, settings: SETTINGS, banks: [BANK] } as never);
-      vi.mocked(api.getHome).mockResolvedValue({ today: '2026-12-27', bank: BANK } as never);
-      vi.mocked(api.getDailyWords).mockResolvedValue({ bank: BANK, date: '2026-12-27', count: 1, words: makeWords(1) } as never);
-      const printSpy = vi.spyOn(window, 'print').mockImplementation(() => {});
-      const revokeSpy = vi.fn();
-      Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeSpy });
-      Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: vi.fn(() => 'blob:unmount-pdf') });
-      
-      vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
-      vi.mocked(api.downloadPdf).mockResolvedValueOnce(new Blob(['pdf'], { type: 'application/pdf' }));
-      render(
-        <MemoryRouter initialEntries={['/print?date=2026-12-27&ipa=1']}>
-          <ToastProvider><AuthProvider><PrintPage /></AuthProvider></ToastProvider>
-        </MemoryRouter>,
-      );
-      const btn = await screen.findByRole('button', { name: /导出 PDF/ }) as HTMLButtonElement;
-      await waitFor(() => expect(btn.disabled).toBe(false));
-      vi.useFakeTimers();
-      fireEvent.click(btn);
-      await vi.advanceTimersByTimeAsync(20);
-      expect(revokeSpy).not.toHaveBeenCalled();
-      cleanup();
-      await vi.advanceTimersByTimeAsync(5000);
-      expect(revokeSpy).toHaveBeenCalledWith('blob:unmount-pdf');
-      expect(printSpy).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
     }
   });
 });

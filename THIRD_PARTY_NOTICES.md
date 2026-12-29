@@ -31,7 +31,7 @@
 
 ## 5. 其他依赖
 
-- Rust/Node/npm 依赖（React、Vite、Fastify、better-sqlite3、Playwright、Cheerio、AdmZip 等）各自遵循其包内许可证；完整列表见 pnpm-lock.yaml 与各包 LICENSE。
+- Rust/Node/npm 依赖（React、Vite、Fastify、better-sqlite3、Playwright、Cheerio、AdmZip、html-to-image、jsPDF（及其依赖）等）各自遵循其包内许可证；完整列表见 pnpm-lock.yaml 与各包 LICENSE。
 - 若你是再分发者，请一并遵守这些依赖的许可证要求。
 
 ## 6. 联系方式

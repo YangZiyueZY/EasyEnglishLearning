@@ -115,6 +115,7 @@ export function PrintPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<{ done: number; total: number } | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const [previewScale, setPreviewScale] = useState(1);
   const pdfUrlTimersRef = useRef<Map<number, string>>(new Map());
@@ -188,34 +189,50 @@ export function PrintPage() {
   async function exportPdf() {
     if (!bankId || !date || words.length === 0 || exporting) return;
     setExporting(true);
+    setExportProgress(null);
     try {
-      const blob = await api.downloadPdf(bankId, date, includeIpa, accent);
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = 'words-' + date + '.pdf';
-      document.body.appendChild(a); a.click(); a.remove();
-      // 2000ms 兼顾 Safari 下载启动与 Blob 及时释放；卸载时兜底清理。
-      const timer = window.setTimeout(() => {
-        pdfUrlTimersRef.current.delete(timer);
-        URL.revokeObjectURL(url);
-      }, 2000);
-      pdfUrlTimersRef.current.set(timer, url);
-      toast('PDF 已生成并开始下载', 'ok');
-    } catch (e) {
-      if (e instanceof ApiError && (e.code === 'PDF_BUSY' || e.status === 429)) {
-        toast('PDF 正在排队生成，请稍后重试', 'warn');
-      } else if (e instanceof ApiError && e.code === 'PDF_UNAVAILABLE') {
-        toast('PDF 渲染服务暂不可用，已切换到浏览器打印，可在打印对话框里选择“另存为 PDF”', 'info');
-        if (printTimerRef.current !== null) window.clearTimeout(printTimerRef.current);
-        printTimerRef.current = window.setTimeout(() => {
-          printTimerRef.current = null;
-          window.print();
-        }, 300);
-      } else {
-        toast(e instanceof Error ? e.message : '导出 PDF 失败', 'warn');
+      // Primary path: render PDF locally in the user's browser (zero server CPU/RAM, no Chromium).
+      const root = previewRef.current;
+      const sheetNodes = root ? Array.from(root.querySelectorAll<HTMLElement>('.print-sheet')) : [];
+      if (sheetNodes.length === 0) throw new Error('NO_PREVIEW_SHEETS');
+      const { generatePdfFromSheets, downloadPdfBlob } = await import('../lib/browserPdf');
+      const blob = await generatePdfFromSheets(sheetNodes, {
+        onPageProgress: (done, total) => setExportProgress({ done, total }),
+      });
+      downloadPdfBlob(blob, 'words-' + date + '.pdf');
+      toast('PDF 已在本地生成并开始下载', 'ok');
+    } catch (localError) {
+      // Fallback: if browser canvas/export fails, try legacy server PDF before offering browser print.
+      try {
+        const blob = await api.downloadPdf(bankId, date, includeIpa, accent);
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'words-' + date + '.pdf';
+        document.body.appendChild(a); a.click(); a.remove();
+        const timer = window.setTimeout(() => {
+          pdfUrlTimersRef.current.delete(timer);
+          URL.revokeObjectURL(url);
+        }, 2000);
+        pdfUrlTimersRef.current.set(timer, url);
+        toast('PDF 已生成并开始下载', 'ok');
+      } catch (serverErr) {
+        if (serverErr instanceof ApiError && (serverErr.code === 'PDF_BUSY' || serverErr.status === 429)) {
+          toast('PDF 正在排队生成，请稍后重试', 'warn');
+        } else {
+          toast('直接导出 PDF 暂不可用，已打开浏览器打印，可在对话框中选择“另存为 PDF”', 'info');
+          if (printTimerRef.current !== null) window.clearTimeout(printTimerRef.current);
+          printTimerRef.current = window.setTimeout(() => {
+            printTimerRef.current = null;
+            window.print();
+          }, 300);
+        }
+        void localError;
       }
-    } finally { setExporting(false); }
+    } finally {
+      setExporting(false);
+      setExportProgress(null);
+    }
   }
 
   if (bankId === null) return <div className="page"><div className="panel empty-panel"><h2>还没有可用词库</h2></div></div>;
@@ -274,7 +291,7 @@ export function PrintPage() {
         <div className="print-controls__actions">
           <button type="button" className="btn btn--secondary" onClick={() => window.print()} disabled={loading || words.length === 0}><Glyph name="printer" size={17} /> 浏览器打印</button>
           <button type="button" className="btn btn--primary btn--lg" onClick={() => void exportPdf()} disabled={loading || words.length === 0 || exporting}>
-            {exporting ? '正在生成（首次约需几秒）…' : '导出 PDF'} <Glyph name="download" size={18} />
+            {exporting ? (exportProgress ? `本地生成中 ${exportProgress.done}/${exportProgress.total} 页…` : '本地生成中…') : '导出 PDF（本地生成）'} <Glyph name="download" size={18} />
           </button>
         </div>
       </section>

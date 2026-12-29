@@ -9,11 +9,11 @@
 - 词库：官方目录共 85 本词书，随仓库分发（81 本来自 kajweb/dict，4 本来自 lxznjy 词表）；支持自建词库（文本 / 图片识词 / 导入导出 / 释义补全）
 - AI：支持 OpenAI、Anthropic Claude、Google Gemini、DeepSeek、通义千问 / DashScope、智谱 GLM 及自定义 OpenAI 兼容接口；同一份配置用于 AI 识图与 AI 助学，本地配置优先，管理员可配置站点默认 AI 由服务端代理
 - 发音 / 释义：发音支持词书朗读（lxznjy 词表配套 OSS 英文音频，美音）、有道、百度、爱词霸，释义支持爱词霸、百度、有道；设置中可选，自动回退本地词库 / 浏览器 TTS
-- PDF：A4，每行 2 组 × 每组 5 词（左英右中，音标可选且只显示所选口音，默认英音），每页最多 16 组 / 80 词；卡片与字号放大；服务端直出，失败回退浏览器打印
+- PDF：A4，每行 2 组 × 每组 5 词（左英右中，音标可选且只显示所选口音，默认英音），每页最多 16 组 / 80 词；优先在用户浏览器本地生成并直接下载 PDF（不占服务端资源），本地生成失败时回退服务端导出或浏览器打印
 
 ## 源码运行
 
-环境要求：**Node.js ≥ 22.18（推荐 Node 24）**、pnpm 12、Linux / macOS。Node ≥ 22.18 原生支持 TypeScript 类型擦除（推荐 Node 24 以获得稳定默认开启的类型擦除），生产启动、建库、导入词库与管理员提升均直接用 `node src/*.ts` 运行，不依赖 tsx。服务端 PDF 直出需要 Chromium，建议安装 `chromium` 与 Noto CJK 字体；也可通过 `CHROMIUM_PATH` 指定浏览器路径。
+环境要求：**Node.js ≥ 22.18（推荐 Node 24）**、pnpm 12、Linux / macOS。Node ≥ 22.18 原生支持 TypeScript 类型擦除（推荐 Node 24 以获得稳定默认开启的类型擦除），生产启动、建库、导入词库与管理员提升均直接用 `node src/*.ts` 运行，不依赖 tsx。PDF 默认在浏览器本地生成；仅当浏览器本地生成失败回退服务端 PDF 接口时才需要服务端 Chromium，建议安装 `chromium` 与 Noto CJK 字体；也可通过 `CHROMIUM_PATH` 指定浏览器路径。
 
 ```bash
 pnpm install
@@ -195,7 +195,7 @@ scripts/docker-smoke.sh --image easily-english:local --username <用户> --passw
 ### 个人主页
 - 当前词库统计：已背（已认识 + 正在学习）、已认识、正在学习、剩余未学、今日新学。
 - 抗遗忘月历：计划 / 今日待复习 / 逾期 / 已完成 / 补做 / 无任务与真实数量。
-- 打印设置 + A4 预览：按首次听音日取词，每 5 词一组、每行 2 组、每页 8 行（16 组 / 80 词）；直接下载 PDF 或浏览器打印。
+- 打印设置 + A4 预览：按首次听音日取词，每 5 词一组、每行 2 组、每页 8 行（16 组 / 80 词）；本地直接生成下载 PDF（服务端回退兜底）或浏览器打印。
 - 重点单词面板：查看当前词库全部重点词并直接「取消重点」；学习卡片/词典/例句速查也可切换星标并更新此列表。
 - 打印可选题：音标口音（英音默认 / 美音）与是否显示音标；预览和导出的 PDF 只显示所选口音，不会同时输出英音与美音。
 - 退出登录：个人主页账号卡、设置页及宽屏顶栏均可退出；退出后清除会话并回到登录页。
@@ -284,7 +284,7 @@ docker-entrypoint.sh  容器启动与首次自动初始化
 ## 字体与素材
 
 - UI：Saira（OFL）、Noto Sans SC、Noto Sans（OFL），通过 @fontsource 自托管。
-- PDF：服务端使用 `apps/api/src/pdf/fonts/Saira.ttf` 与系统 Noto Sans CJK / DejaVu Sans 字体；Docker 镜像已包含 Chromium 与 Noto CJK 字体。
+- PDF：默认在用户浏览器本地将预览页高清渲染为 PDF（按需加载 `html-to-image` + `jspdf`，不影响首屏体积，服务端零 CPU/内存开销）；若本地导出异常则回退服务端 PDF（worker 隔离 + 空闲 2 分钟回收 Chromium），最后兜底浏览器打印。
 - 界面遵循 endfield-ui 设计规则，不使用游戏官方素材。
 
 ## 开源许可证
